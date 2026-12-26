@@ -27,8 +27,23 @@ export class IntegrationRepository {
     private _customers: PrismaRepository<'customer'>,
     private _mentions: PrismaRepository<'mentions'>,
     private _encryptionService: EncryptionService,
-    private _transaction: PrismaTransaction
+    private _transaction: PrismaTransaction,
+    private _members: PrismaRepository<'userOrganization'>
   ) {}
+
+  async isOwnedBy(org: string, users: string[]) {
+    return !!users.length && !!(await this._members.model.userOrganization.findFirst({
+      where: { organizationId: org, userId: { in: users }, role: 'SUPERADMIN', disabled: false },
+      select: { id: true },
+    }));
+  }
+
+  async hasAccount(org: string, providerIdentifier: string, id: string) {
+    return !!(await this._integration.model.integration.findFirst({
+      where: { organizationId: org, providerIdentifier, deletedAt: null, OR: [{ id }, { internalId: id }] },
+      select: { id: true },
+    }));
+  }
 
   private async decryptTokens<T extends Partial<Integration>>(
     integration: T | null
@@ -1192,8 +1207,13 @@ export class IntegrationRepository {
         id,
         organizationId: org,
       },
+      // a disconnected account keeps no way in: signing in again brings new keys
       data: {
         deletedAt: new Date(),
+        token: '',
+        refreshToken: null,
+        tokenExpiration: null,
+        customInstanceDetails: null,
       },
     });
   }

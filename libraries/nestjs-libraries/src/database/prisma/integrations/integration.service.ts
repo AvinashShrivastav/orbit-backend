@@ -803,6 +803,21 @@ export class IntegrationService {
     return { success: !failed.length, failed };
   }
 
+  // `reconnect` is the account being signed in again: one connected before the
+  // lock keeps working.
+  async checkLocked(org: string, provider: string, reconnect?: string) {
+    if (!this._integrationManager.isLockedProvider(provider)) return;
+    const owners = (process.env.LOCKED_PROVIDERS_OWNERS || '').split(',').map((p) => p.trim()).filter(Boolean);
+    if (await this._integrationRepository.isOwnedBy(org, owners)) return;
+    if (reconnect && (await this._integrationRepository.hasAccount(org, provider, reconnect))) return;
+    throw new HttpException('This destination is coming soon. It is not open to everyone yet.', HttpStatus.FORBIDDEN);
+  }
+
+  async lockedProviders(org: string) {
+    const open = await this.checkLocked(org, (process.env.LOCKED_PROVIDERS || '').split(',')[0].trim()).then(() => true, () => false);
+    return open ? [] : this._integrationManager.getAllowedSocialsIntegrations().filter((p) => this._integrationManager.isLockedProvider(p));
+  }
+
   // Connect links (public API): the link opens a Postiz page that explains what
   // connecting the channel means, and only from there the person is sent to
   // the platform. Like the invite links of the dashboard, only providers that
@@ -832,6 +847,8 @@ export class IntegrationService {
         HttpStatus.BAD_REQUEST
       );
     }
+
+    await this.checkLocked(org, integration);
 
     const token = randomBytes(32).toString('hex');
     await ioRedis.set(

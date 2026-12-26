@@ -42,7 +42,7 @@ import { InboxController } from '@gitroom/backend/api/routes/inbox.controller';
 import { FeedsController } from '@gitroom/backend/api/routes/feeds.controller';
 import { ExternalMcpController } from '@gitroom/backend/api/routes/external-mcp.controller';
 import { ExternalMcpOauthController } from '@gitroom/backend/api/routes/external-mcp.oauth.controller';
-import { EmailController, EmailUnsubscribeController } from '@gitroom/backend/api/routes/email.controller';
+import { EmailController, EmailUnsubscribeController, TeamEmailController } from '@gitroom/backend/api/routes/email.controller';
 import { WhatsappController } from '@gitroom/backend/api/routes/whatsapp.controller';
 import { WhatsappWebhookController } from '@gitroom/backend/api/routes/whatsapp.webhook.controller';
 import { BrandController, AgentAccessController } from '@gitroom/backend/api/routes/brand.controller';
@@ -126,6 +126,7 @@ const authenticatedController = [
         NoAuthIntegrationsController,
         WhatsappWebhookController,
         EmailUnsubscribeController,
+        TeamEmailController,
         ExternalMcpOauthController,
         OAuthController,
         MediaWidgetController,

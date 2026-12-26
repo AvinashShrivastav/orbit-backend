@@ -202,6 +202,13 @@ export class IntegrationManager {
       .includes(identifier);
   }
 
+  // LOCKED_PROVIDERS ("x,linkedin") shows providers as coming soon: their app is
+  // missing, or the platform has not approved it for the public yet.
+  // Organisations owned by a user in LOCKED_PROVIDERS_OWNERS (user ids) skip it.
+  isLockedProvider(identifier: string) {
+    return (process.env.LOCKED_PROVIDERS || '').split(',').map((p) => p.trim()).includes(identifier);
+  }
+
   // Note: a target provider that implements `reConnect` is not supported - the
   // connect callback would run reConnect with the old app-scoped id before the
   // migration is attempted.
@@ -248,6 +255,7 @@ export class IntegrationManager {
             isExternal: !!p.externalUrl,
             catalog: platformMeta(p.identifier),
             isWeb3: !!p.isWeb3,
+            locked: this.isLockedProvider(p.identifier),
             isChromeExtension: !!p.isChromeExtension,
             analyticsDays: p.analyticsDays?.() || [],
             ...(p.extensionCookies

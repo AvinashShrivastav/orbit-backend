@@ -200,6 +200,60 @@ export class EmailOutreachService {
     return { id: m.id, people: emails.length, sendAt: sendAt.toISOString(), dailyLimit: sender.dailyLimit };
   }
 
+  // ---- emails from the people who run this Orbit: a welcome, a waitlist confirmation ----
+  // TEAM_EMAIL_ORG: the organisation whose email account sends them. TEAM_EMAIL_TEMPLATES: a web folder
+  // with <name>.html and <name>.txt; the subject is the page title. Off unless both are set.
+  private _templates = new Map<string, { at: number; html: string; text: string; subject: string }>();
+  private async template(name: string) {
+    const known = this._templates.get(name);
+    if (known && known.at > Date.now() - 10 * 60000) return known;
+    try {
+      const [html, text] = await Promise.all(
+        ['html', 'txt'].map(async (type) => {
+          const r = await fetch(`${process.env.TEAM_EMAIL_TEMPLATES!.replace(/\/$/, '')}/${name}.${type}`, { signal: AbortSignal.timeout(10000) });
+          const body = r.ok ? await r.text() : '';
+          // a website that answers every address with its home page would otherwise be mailed out
+          if (!body.includes('{{unsubscribe}}')) throw new Error(`The email template ${name}.${type} is missing`);
+          return body;
+        })
+      );
+      const subject = (html.match(/<title>([^<]+)<\/title>/)?.[1] || '').trim();
+      if (!subject) throw new Error(`The email template ${name}.html has no title`);
+      const fresh = { at: Date.now(), html, text, subject };
+      this._templates.set(name, fresh);
+      return fresh;
+    } catch (e) {
+      if (known) return known;
+      throw e;
+    }
+  }
+
+  // once per person and kind; never holds up or breaks what the person was doing
+  async team(name: 'welcome' | 'waitlist', to: string, values: Record<string, string> = {}) {
+    const org = process.env.TEAM_EMAIL_ORG, email = str(to, 200).toLowerCase();
+    if (!org || !process.env.TEAM_EMAIL_TEMPLATES || !EMAIL.test(email)) return false;
+    try {
+      const { subject } = await this.template(name);
+      if (!(await this._sender.model.emailSender.findUnique({ where: { organizationId: org }, select: { organizationId: true } }))) return false;
+      const sent = await this._messages.model.emailMessages.findMany({ where: { organizationId: org, kind: 'team', via: name }, select: { id: true } });
+      if (sent.length && (await this._deliveries.model.emailDeliveries.count({ where: { messageId: { in: sent.map((m) => m.id) }, email } }))) return false;
+      const m = await this._messages.model.emailMessages.create({ data: { organizationId: org, kind: 'team', subject, body: JSON.stringify(values), sendAt: new Date(), via: name, status: 'preparing' } });
+      await this._deliveries.model.emailDeliveries.create({ data: { organizationId: org, messageId: m.id, email } });
+      await this._messages.model.emailMessages.update({ where: { id: m.id }, data: { status: 'queued' } });
+      return true;
+    } catch (e: any) {
+      console.log(`The ${name} email was not sent:`, e?.message);
+      return false;
+    }
+  }
+
+  private async teamMail(m: { via: string | null; body: string }, leave: string, address: string | null) {
+    const t = await this.template(m.via!);
+    const values: Record<string, string> = { ...JSON.parse(m.body), unsubscribe: leave, address: address || '' };
+    const fill = (s: string, safe: (v: string) => string) => s.replace(/\{\{(\w+)\}\}/g, (_, k) => safe(String(values[k] ?? '')));
+    return { text: fill(t.text, (v) => v), html: fill(t.html, escape) };
+  }
+
   async setStatus(org: string, id: string, action: string) {
     const [from, to] = action === 'cancel' ? [['queued', 'paused'], 'cancelled'] : [['paused'], 'queued'];
     const { count } = await this._messages.model.emailMessages.updateMany({ where: { id, organizationId: org, status: { in: from } }, data: { status: to, error: null } });
@@ -246,7 +300,7 @@ export class EmailOutreachService {
     }
   }
 
-  private async sendSome(m: { id: string; organizationId: string; subject: string; body: string; kind: string; fromEmail: string | null }) {
+  private async sendSome(m: { id: string; organizationId: string; subject: string; body: string; kind: string; fromEmail: string | null; via: string | null }) {
     const org = m.organizationId;
     const s = await this._sender.model.emailSender.findUnique({ where: { organizationId: org } });
     if (!s) return;
@@ -273,15 +327,16 @@ export class EmailOutreachService {
         const news = m.kind === 'newsletter';
         const text = m.body.split(/\n{2,}/);
         try {
+          const team = m.kind === 'team' ? await this.teamMail(m, leave, s.address) : null;
           await mail.sendMail({
             // an address taken off the account since then is not used any more
-            from: { name: s.fromName, address: m.fromEmail && s.otherFrom.includes(m.fromEmail) ? m.fromEmail : s.fromEmail },
+            from: { name: (team && process.env.TEAM_EMAIL_NAME) || s.fromName, address: m.fromEmail && s.otherFrom.includes(m.fromEmail) ? m.fromEmail : s.fromEmail },
             to: d.email,
             ...(s.replyTo ? { replyTo: s.replyTo } : {}),
             subject: m.subject,
-            text: news ? `${m.body}\n\n--\n${s.fromName}\n${s.address}\nUnsubscribe: ${leave}` : m.body,
-            html: `<div style="max-width:600px;margin:0 auto;padding:16px;font:16px/1.6 -apple-system,Segoe UI,Arial,sans-serif;color:#101828">${news && s.logo ? `<p style="margin:0 0 24px"><img src="${escape(s.logo)}" alt="${escape(s.fromName)}" width="64" style="display:block;width:64px;height:auto;border:0;border-radius:12px"></p>` : ''}${text.map((p) => `<p style="margin:0 0 16px">${escape(p).replace(/\n/g, '<br>').replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)]/g, (u) => `<a href="${u}">${u}</a>`)}</p>`).join('')}${news ? `<p style="margin:32px 0 0;padding-top:16px;border-top:1px solid #eaecf0;font-size:13px;color:#667085">${escape(s.fromName)}<br>${escape(s.address || '')}<br><a href="${leave}" style="color:#667085">Unsubscribe</a></p>` : ''}</div>`,
-            ...(news ? { headers: { 'List-Unsubscribe': `<${leave}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } } : {}),
+            text: team ? team.text : news ? `${m.body}\n\n--\n${s.fromName}\n${s.address}\nUnsubscribe: ${leave}` : m.body,
+            html: team ? team.html : `<div style="max-width:600px;margin:0 auto;padding:16px;font:16px/1.6 -apple-system,Segoe UI,Arial,sans-serif;color:#101828">${news && s.logo ? `<p style="margin:0 0 24px"><img src="${escape(s.logo)}" alt="${escape(s.fromName)}" width="64" style="display:block;width:64px;height:auto;border:0;border-radius:12px"></p>` : ''}${text.map((p) => `<p style="margin:0 0 16px">${escape(p).replace(/\n/g, '<br>').replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)]/g, (u) => `<a href="${u}">${u}</a>`)}</p>`).join('')}${news ? `<p style="margin:32px 0 0;padding-top:16px;border-top:1px solid #eaecf0;font-size:13px;color:#667085">${escape(s.fromName)}<br>${escape(s.address || '')}<br><a href="${leave}" style="color:#667085">Unsubscribe</a></p>` : ''}</div>`,
+            ...(news || team ? { headers: { 'List-Unsubscribe': `<${leave}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } } : {}),
           });
           await set(d.id, { status: 'sent', at: new Date() });
         } catch (e: any) {

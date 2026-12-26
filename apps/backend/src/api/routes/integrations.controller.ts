@@ -259,6 +259,11 @@ export class IntegrationsController {
     return this._integrationService.updateNameAndUrl(id, name, url);
   }
 
+  @Get('/locked')
+  lockedProviders(@GetOrgFromRequest() org: Organization) {
+    return this._integrationService.lockedProviders(org.id);
+  }
+
   @Get('/:id')
   getSingleIntegration(
     @Param('id') id: string,
@@ -297,6 +302,8 @@ export class IntegrationsController {
     ) {
       throw new Error('Integration not allowed');
     }
+
+    await this._integrationService.checkLocked(org.id, integration, refresh);
 
     // A provider migrated via MIGRATE_PROVIDERS reconnects through its target
     // provider's OAuth: the callback lands on the target and the channel is

@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpException, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, HttpException, Param, Post, Put, Query, Res } from '@nestjs/common';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { ApiTags } from '@nestjs/swagger';
 import { Organization } from '@prisma/client';
 import { Response } from 'express';
@@ -53,5 +54,25 @@ export class EmailUnsubscribeController {
     const who = this._email.readLeave(token);
     if (who) await this._email.leave(who);
     res.status(who ? 200 : 404).type('html').send(page(who ? '<h1 style="font-size:24px">Done</h1><p>You will not get these emails any more.</p>' : '<p>This link is not valid.</p>'));
+  }
+}
+
+const same = (a: string, b: string) => timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
+
+// The waitlist form calls this after it has saved an application. TEAM_EMAIL_KEY is shared with that form only.
+@ApiTags('Email')
+@Controller('/team-email')
+export class TeamEmailController {
+  constructor(private _email: EmailOutreachService) {}
+
+  @Post('/waitlist')
+  @HttpCode(200)
+  async waitlist(@Headers('x-key') key: string, @Body() b: any) {
+    if (!process.env.TEAM_EMAIL_KEY || !same(String(key || ''), process.env.TEAM_EMAIL_KEY)) throw new HttpException('Not allowed', 403);
+    // anyone can type any address into a form: nothing they wrote may turn our email into an advert
+    const name = String(b?.startup || '').replace(/\s+/g, ' ').trim();
+    const startup = name.length <= 40 && /^[\p{L}\p{N}][\p{L}\p{N} &'’-]*$/u.test(name) ? name : 'Your startup';
+    const link = /^f-[a-z0-9]{6}$/.test(String(b?.code || '')) ? `${process.env.FRONTEND_URL}/r/${b.code}` : `${process.env.FRONTEND_URL}/startups/`;
+    return { queued: await this._email.team('waitlist', String(b?.email || ''), { startup, link }) };
   }
 }

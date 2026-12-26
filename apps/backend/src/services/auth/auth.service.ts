@@ -8,6 +8,7 @@ import { AuthService as AuthChecker } from '@gitroom/helpers/auth/auth.service';
 import { AuthProviderManager } from '@gitroom/backend/services/auth/providers/providers.manager';
 import dayjs from 'dayjs';
 import { ForgotReturnPasswordDto } from '@gitroom/nestjs-libraries/dtos/auth/forgot-return.password.dto';
+import { EmailOutreachService } from '@gitroom/nestjs-libraries/database/prisma/email-outreach/email-outreach.service';
 import { EmailService } from '@gitroom/nestjs-libraries/services/email.service';
 import { NewsletterService } from '@gitroom/nestjs-libraries/newsletter/newsletter.service';
 import { AttributionService } from '@gitroom/nestjs-libraries/services/attribution/attribution.service';
@@ -24,7 +25,8 @@ export class AuthService {
     private _emailService: EmailService,
     private _providerManager: AuthProviderManager,
     private _attributionService: AttributionService,
-    private _trackService: TrackService
+    private _trackService: TrackService,
+    private _teamEmail: EmailOutreachService
   ) {}
   async canRegister(provider: string) {
     if (
@@ -85,6 +87,10 @@ export class AuthService {
             : false;
 
         const obj = { addedOrg, jwt: await this.jwt(create.users[0].user) };
+        // with activation emails on, the welcome waits until the address is confirmed
+        if (create.users[0].user.activated) {
+          this._teamEmail.team('welcome', body.email);
+        }
         await this._emailService.sendEmailSync(
           body.email,
           'Activate your account',
@@ -223,6 +229,7 @@ export class AuthService {
     this.trackRegistration(create.users[0].user, ip, userAgent, pixel);
 
     await NewsletterService.register(providerUser.email);
+    this._teamEmail.team('welcome', providerUser.email);
 
     try {
       if (providerInstance?.postRegistration) {
@@ -368,6 +375,7 @@ export class AuthService {
       user.activated = true;
       this._track('register', user.email, tracking).catch((err) => {});
       await NewsletterService.register(user.email);
+      this._teamEmail.team('welcome', user.email);
       return this.jwt(user as any);
     }
 

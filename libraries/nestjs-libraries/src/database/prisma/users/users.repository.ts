@@ -198,22 +198,17 @@ export class UsersRepository {
       return;
     }
 
-    const hash = (value: string) =>
-      createHash('md5').update(value).digest('hex');
-
-    // Hash the identifying fields instead of removing the row, the random
-    // suffix keeps [email, providerName] unique if the same email is deleted
-    // more than once
+    // The row stays because other tables point at it, with nothing left that says who it was
     return this._user.model.user.update({
       where: {
         id: userId,
       },
       data: {
-        email: `deleted_${hash(user.email.toLowerCase())}_${makeId(5)}`,
+        email: `deleted_${makeId(24)}`,
         password: null,
-        name: user.name ? hash(user.name) : null,
-        lastName: user.lastName ? hash(user.lastName) : null,
-        providerId: user.providerId ? hash(user.providerId) : null,
+        name: null,
+        lastName: null,
+        providerId: null,
         bio: null,
         ip: null,
         agent: null,
