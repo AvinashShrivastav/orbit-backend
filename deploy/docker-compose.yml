@@ -83,7 +83,7 @@ services:
     restart: always
     network_mode: host
     environment:
-      API_HOST: ${API_HOST}
+      API_HOSTS: "${API_HOST}${API_ALIASES:+, ${API_ALIASES}}"
       SHORT_HOST: ${SHORT_HOST}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

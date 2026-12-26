@@ -294,10 +294,15 @@ export class IntegrationService {
     return this._integrationRepository.getIntegrationById(org, id);
   }
 
-  getIntegrationByInternalId(org: string, internalId: string) {
+  getIntegrationByInternalId(
+    org: string,
+    internalId: string,
+    provider?: string
+  ) {
     return this._integrationRepository.getIntegrationByInternalId(
       org,
-      internalId
+      internalId,
+      provider
     );
   }
 
@@ -359,7 +364,11 @@ export class IntegrationService {
     }
 
     if (
-      await this._integrationRepository.getIntegrationByInternalId(org, auth.id)
+      await this._integrationRepository.getIntegrationByInternalId(
+        org,
+        auth.id,
+        newProvider
+      )
     ) {
       throw new NotEnoughScopes(
         'This account is already connected as another channel, please delete one of them first'
@@ -398,7 +407,11 @@ export class IntegrationService {
     // the account already exists on the new provider: the normal upsert
     // updates it, nothing to adopt
     if (
-      await this._integrationRepository.getIntegrationByInternalId(org, auth.id)
+      await this._integrationRepository.getIntegrationByInternalId(
+        org,
+        auth.id,
+        newProvider
+      )
     ) {
       return;
     }
@@ -564,8 +577,45 @@ export class IntegrationService {
     return this._integrationRepository.enableAllIntegrations(org);
   }
 
-  async checkForDeletedOnceAndUpdate(org: string, page: string) {
-    return this._integrationRepository.checkForDeletedOnceAndUpdate(org, page);
+  async checkForDeletedOnceAndUpdate(
+    org: string,
+    page: string,
+    provider: string
+  ) {
+    return this._integrationRepository.checkForDeletedOnceAndUpdate(
+      org,
+      page,
+      provider
+    );
+  }
+
+  // YouTube and Tumblr can post without a chosen page, so nobody was asked for
+  // one and the channel stayed in between steps, where a missed post is never
+  // picked up again. With a single page there is nothing to
+  // ask: take it. Anything else leaves the choice to the page picker.
+  async saveOnlyPage(
+    org: string,
+    id: string,
+    provider: SocialProvider,
+    pages: any[]
+  ) {
+    if (
+      !provider.isBetweenSteps ||
+      provider.pageRequiredToPost ||
+      pages.length !== 1 ||
+      !pages[0]?.id ||
+      pages[0].disabledReason
+    ) {
+      return false;
+    }
+
+    try {
+      await this.saveProviderPage(org, id, { id: String(pages[0].id) });
+      return true;
+    } catch (err) {
+      console.log(`Could not take the only page of channel ${id}:`, err);
+      return false;
+    }
   }
 
   async saveProviderPage(org: string, id: string, data: any) {
@@ -609,27 +659,9 @@ export class IntegrationService {
 
     await this.checkForDeletedOnceAndUpdate(
       org,
-      String(getIntegrationInformation.id)
+      String(getIntegrationInformation.id),
+      getIntegration.providerIdentifier
     );
-
-    // The account is already a channel of another provider (the other login
-    // of the same platform): updateIntegration only takes over a channel of
-    // the same provider, the save would fail on the unique account id
-    const connected =
-      await this._integrationRepository.getIntegrationByInternalId(
-        org,
-        String(getIntegrationInformation.id)
-      );
-    if (
-      connected &&
-      connected.id !== id &&
-      connected.providerIdentifier !== getIntegration.providerIdentifier
-    ) {
-      throw new HttpException(
-        'This account is already connected as another channel, please delete one of them first',
-        HttpStatus.BAD_REQUEST
-      );
-    }
 
     const saved = await this._integrationRepository.updateIntegration(
       id,
@@ -706,7 +738,8 @@ export class IntegrationService {
         const existing = information?.id
           ? await this._integrationRepository.getIntegrationByInternalId(
               org,
-              String(information.id)
+              String(information.id),
+              getIntegration.providerIdentifier
             )
           : null;
         // a disconnected channel holds no slot, reviving it needs one

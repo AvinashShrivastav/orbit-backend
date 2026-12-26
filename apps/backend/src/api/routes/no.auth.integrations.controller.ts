@@ -300,27 +300,13 @@ export class NoAuthIntegrationsController {
       );
     }
 
+    // Same id and same platform: anything else is another channel, however
+    // alike the names are (one username on Telegram and Tumblr)
     const existing = await this._integrationService.getIntegrationByInternalId(
       org.id,
-      String(id)
+      String(id),
+      integration
     );
-
-    // The save matches a channel by its id alone, so an id the workspace
-    // already has on another provider would take that channel over. Credential
-    // and web3 providers get the id from what the person typed or from a
-    // server they chose, not from the platform, so they never replace a
-    // channel of another provider
-    if (
-      existing &&
-      existing.providerIdentifier !== integration &&
-      (integrationProvider.customFields ||
-        integrationProvider.isWeb3 ||
-        integrationProvider.externalUrl)
-    ) {
-      throw new NotEnoughScopes(
-        'This account is already connected to this workspace as another channel'
-      );
-    }
 
     // The guard skips this route (no org on the request), and the plan was
     // checked when the auth URL was made, up to an hour ago
@@ -388,6 +374,15 @@ export class NoAuthIntegrationsController {
         .saveScopes(org.id, createUpdate.id, scopes)
         .catch(() => {});
     }
+
+    const onlyPage =
+      !refresh &&
+      (await this._integrationService.saveOnlyPage(
+        org.id,
+        createUpdate.id,
+        integrationProvider,
+        pages
+      ));
 
     this._refreshIntegrationService
       .startRefreshWorkflow(org.id, createUpdate.id, integrationProvider)
@@ -464,8 +459,9 @@ export class NoAuthIntegrationsController {
 
     return {
       ...safeIntegration,
+      ...(onlyPage ? { inBetweenSteps: false } : {}),
       onboarding: onboarding === 'true',
-      pages,
+      pages: onlyPage ? [] : pages,
       ...(multiAdd ? { multiAdd: true, maxNew } : {}),
       ...(returnURL ? { returnURL } : {}),
       ...(extensionToken ? { extensionToken } : {}),

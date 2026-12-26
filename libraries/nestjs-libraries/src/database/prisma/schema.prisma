@@ -422,7 +422,7 @@ model Integration {
   plugs                 Plugs[]
   posts                 Post[]
 
-  @@unique([organizationId, internalId])
+  @@unique([organizationId, providerIdentifier, internalId])
   @@index([internalId])
   @@index([rootInternalId])
   @@index([organizationId])

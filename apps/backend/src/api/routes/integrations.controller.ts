@@ -178,10 +178,11 @@ export class IntegrationsController {
             stripLinks: !!findIntegration?.stripLinks?.(),
             picture: p.picture || '/no-picture.jpg',
             identifier: p.providerIdentifier,
-            inBetweenSteps: this._integrationService.needsPageSelection(
-              p,
-              findIntegration
-            ),
+            // a channel that can post without a page still has one to choose
+            // when its login has several
+            inBetweenSteps:
+              p.inBetweenSteps ||
+              this._integrationService.needsPageSelection(p, findIntegration),
             refreshNeeded: p.refreshNeeded,
             isCustomFields: !!findIntegration.customFields,
             isChromeExtension: !!findIntegration.isChromeExtension,
@@ -447,10 +448,11 @@ export class IntegrationsController {
     // Only for a channel that still has to select its page: other channels
     // post fine past the stored expiration, a failed refresh would flag them.
     if (
-      this._integrationService.needsPageSelection(
-        getIntegration,
-        integrationProvider
-      ) &&
+      (getIntegration.inBetweenSteps ||
+        this._integrationService.needsPageSelection(
+          getIntegration,
+          integrationProvider
+        )) &&
       dayjs(getIntegration.tokenExpiration).isBefore(dayjs())
     ) {
       const data = await this._refreshIntegrationService.refresh(

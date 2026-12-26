@@ -397,12 +397,19 @@ export class IntegrationRepository {
     });
   }
 
-  async getIntegrationByInternalId(org: string, internalId: string) {
+  // Two platforms can use the same id (a username): name the provider whenever
+  // it is known, or another platform's channel can be returned
+  async getIntegrationByInternalId(
+    org: string,
+    internalId: string,
+    provider?: string
+  ) {
     return this.decryptTokens(
       await this._integration.model.integration.findFirst({
         where: {
           organizationId: org,
           internalId,
+          ...(provider ? { providerIdentifier: provider } : {}),
           deletedAt: null,
         },
       })
@@ -423,12 +430,13 @@ export class IntegrationRepository {
   ) {
     // A soft-deleted channel can still hold the target internalId
     // (deleteChannel keeps it): rename it out of the way like updateIntegration
-    // does, otherwise the organizationId_internalId unique constraint rejects
+    // does, otherwise the unique constraint on provider and internalId rejects
     // the migration. Live channels are rejected by the service before this.
     const existing = await this._integration.model.integration.findUnique({
       where: {
-        organizationId_internalId: {
+        organizationId_providerIdentifier_internalId: {
           organizationId: org,
+          providerIdentifier,
           internalId,
         },
       },
@@ -501,22 +509,21 @@ export class IntegrationRepository {
         }
       : {};
 
-    // A connect that lands on another provider's channel with the same id
-    // replaces it: it starts from its own id as root, and keeps no refresh
-    // token of the previous provider's login
+    // the channel this connect updates: same platform, same id
     const previous =
       expectedRootInternalId === undefined
         ? await this._integration.model.integration.findUnique({
             where: {
-              organizationId_internalId: { organizationId: org, internalId },
+              organizationId_providerIdentifier_internalId: {
+                organizationId: org,
+                providerIdentifier: provider,
+                internalId,
+              },
             },
-            select: { providerIdentifier: true, rootInternalId: true },
+            select: { rootInternalId: true },
           })
         : null;
-    const providerChanges =
-      !!previous && previous.providerIdentifier !== provider;
-    const movesTo =
-      rootInternalId || (providerChanges ? internalId : undefined);
+    const movesTo = rootInternalId;
     const rootChanges =
       !!previous && !!movesTo && previous.rootInternalId !== movesTo;
 
@@ -538,7 +545,7 @@ export class IntegrationRepository {
       // never wipe a stored refresh token with an empty one, unless the
       // channel moves to another login: the previous login's refresh token
       // would keep renewing its tokens under the new login's root
-      ...(refreshToken || rootChanges || providerChanges
+      ...(refreshToken || rootChanges
         ? { refreshToken }
         : {}),
       ...(expiresIn
@@ -594,6 +601,7 @@ export class IntegrationRepository {
       const { count } = await this._integration.model.integration.updateMany({
         where: {
           organizationId: org,
+          providerIdentifier: provider,
           internalId,
           rootInternalId: expectedRootInternalId,
           deletedAt: null,
@@ -604,21 +612,27 @@ export class IntegrationRepository {
       if (count && oneTimeToken) {
         await copyToSameLogin(expectedRootInternalId, {
           organizationId: org,
+          providerIdentifier: provider,
           internalId,
         });
       }
 
       return this.decryptTokens(
         await this._integration.model.integration.findFirst({
-          where: { organizationId: org, internalId },
+          where: {
+            organizationId: org,
+            providerIdentifier: provider,
+            internalId,
+          },
         })
       );
     }
 
     const upsert = await this._integration.model.integration.upsert({
       where: {
-        organizationId_internalId: {
+        organizationId_providerIdentifier_internalId: {
           internalId,
+          providerIdentifier: provider,
           organizationId: org,
         },
       },
@@ -1092,8 +1106,9 @@ export class IntegrationRepository {
 
         const same = await tx.integration.findUnique({
           where: {
-            organizationId_internalId: {
+            organizationId_providerIdentifier_internalId: {
               organizationId: to,
+              providerIdentifier: channel.providerIdentifier,
               internalId: channel.internalId,
             },
           },
@@ -1232,10 +1247,15 @@ export class IntegrationRepository {
     }
   }
 
-  async checkForDeletedOnceAndUpdate(org: string, page: string) {
+  async checkForDeletedOnceAndUpdate(
+    org: string,
+    page: string,
+    provider: string
+  ) {
     return this._integration.model.integration.updateMany({
       where: {
         organizationId: org,
+        providerIdentifier: provider,
         internalId: page,
         deletedAt: {
           not: null,
