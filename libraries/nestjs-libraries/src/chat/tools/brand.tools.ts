@@ -1,3 +1,4 @@
+import { card } from '@gitroom/nestjs-libraries/chat/ui/cards.widget';
 import { AgentToolInterface } from '@gitroom/nestjs-libraries/chat/agent.tool.interface';
 import { checkAuth } from '@gitroom/nestjs-libraries/chat/auth.context';
 import { createTool } from '@mastra/core/tools';
@@ -74,10 +75,26 @@ export class BrandDocumentSaveTool implements AgentToolInterface {
     return createTool({
       id: 'brandDocumentSave',
       description: 'Create or update a brand document (id to update). Fields: title, kind (guidelines, product, note), content as plain text.',
-      mcp: { annotations: ann('Save brand document', false).annotations },
+      mcp: { annotations: ann('Save brand document', false).annotations, _meta: card('brief') },
       inputSchema: z.object({ id: z.string().optional(), title: z.string().optional(), kind: z.string().optional(), content: z.string().optional() }),
       outputSchema: z.object({ output: z.any() }),
       execute: async (i, ctx) => { checkAuth(i, ctx); await this._brand.saveDoc(org(ctx), i); return { output: (await this._brand.docs(org(ctx))).map(({ content: _c, ...d }: any) => d) }; },
+    });
+  }
+}
+
+@Injectable()
+export class ApprovalsListTool implements AgentToolInterface {
+  name = 'approvalsList';
+  constructor(private _brand: BrandService) {}
+  run() {
+    return createTool({
+      id: 'approvalsList',
+      description: 'List what agents asked to do that still waits for a person: the operation, its details, who asked and when. Read only. Nobody can approve through an agent: the person does it on the Approvals page in Orbit.',
+      mcp: { annotations: ann('Waiting for approval', true).annotations, _meta: card('approvals') },
+      inputSchema: z.object({}),
+      outputSchema: z.object({ output: z.any() }),
+      execute: async (i, ctx) => { checkAuth(i, ctx); return { output: { items: (await this._brand.approvals(org(ctx), 'pending')).slice(0, 30).map((r) => ({ id: r.id, operation: r.tool, agent: r.agent, createdAt: r.createdAt, input: r.input })) } }; },
     });
   }
 }

@@ -1,3 +1,4 @@
+import { card } from '@gitroom/nestjs-libraries/chat/ui/cards.widget';
 import {
   AgentToolInterface,
 } from '@gitroom/nestjs-libraries/chat/agent.tool.interface';
@@ -32,6 +33,7 @@ export class IntegrationListTool implements AgentToolInterface {
           idempotentHint: true,
           openWorldHint: false,
         },
+        _meta: card('accounts'),
       },
       outputSchema: z.object({
         output: z.array(

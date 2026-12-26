@@ -1,3 +1,4 @@
+import { card } from '@gitroom/nestjs-libraries/chat/ui/cards.widget';
 import { AgentToolInterface } from '@gitroom/nestjs-libraries/chat/agent.tool.interface';
 import { checkAuth } from '@gitroom/nestjs-libraries/chat/auth.context';
 import { createTool } from '@mastra/core/tools';
@@ -16,7 +17,7 @@ export class EmailStatusTool implements AgentToolInterface {
     return createTool({
       id: 'emailStatus',
       description: 'Check the email account of this workspace (is one connected, from which address, daily limit, how many were sent today), how many contacts there are, and the latest emails with how many were sent, failed or skipped. Read this before writing an email.',
-      mcp: { annotations: ann('Email status', true).annotations },
+      mcp: { annotations: ann('Email status', true).annotations, _meta: card('email') },
       inputSchema: z.object({}),
       outputSchema: z.object({ output: z.any() }),
       execute: async (i, ctx) => {
@@ -68,7 +69,7 @@ export class EmailSendTool implements AgentToolInterface {
     return createTool({
       id: 'emailSend',
       description: 'Send or schedule an email from the workspace\'s own address. kind "newsletter" goes to the contacts (all, or those with one of the tags); the postal address and an unsubscribe link are added for you. kind "direct" goes to 1 to 20 named people in "to" who wrote to the company or are its customers; never use it for cold outreach. body is plain text: a blank line starts a new paragraph and links are made clickable. It cannot be taken back once sent. Emails above the daily limit go out on the following days.',
-      mcp: { annotations: ann('Send email', false, true).annotations },
+      mcp: { annotations: ann('Send email', false, true).annotations, _meta: card('email') },
       inputSchema: z.object({
         kind: z.enum(['newsletter', 'direct']),
         from: z.string().optional().describe('One of the addresses emailStatus lists; leave empty for the main one'),

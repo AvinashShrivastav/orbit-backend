@@ -1,3 +1,4 @@
+import { ORBIT_FONT_IMPORT, ORBIT_FRAME_CSS, ORBIT_THEME_SCRIPT, orbitFrame } from '@gitroom/nestjs-libraries/chat/ui/cards.widget';
 export const CLIPPING_WIDGET_URI = 'ui://orbit/clipping';
 
 // MCP Apps (SEP-1865) widget, same shape as the upload widget: a single
@@ -13,12 +14,13 @@ export const clippingWidgetHtml = (backendUrl: string) => `<!DOCTYPE html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>
-  :root { color-scheme: light dark; --bg: #ffffff; --fg: #0e0e0e; --muted: #6b6b6b; --border: #d9d9d9; --accent: #612bd3; --ok: #1a7f37; --bad: #cf222e; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #1a1919; --fg: #ffffff; --muted: #9c9c9c; --border: #3a3a3a; --ok: #3fb950; --bad: #f85149; } }
+  ${ORBIT_FONT_IMPORT}
+  :root { --bg: #ffffff; --fg: #101828; --muted: #6b6b6b; --border: #E4E7EC; --accent: #2F5BEA; --ok: #1a7f37; --bad: #cf222e; }
+  :root[data-theme="dark"] { --bg: #0F1524; --fg: #ffffff; --muted: #9c9c9c; --border: #252E44; --ok: #3fb950; --bad: #f85149; }
   * { box-sizing: border-box; }
   /* the padding is on #app, not on body: ChatGPT sizes the frame to the body's
      content, so a body padding is cut off at the top and the bottom */
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
   #app { padding: 24px; }
   #title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #title:empty { display: none; }
@@ -34,7 +36,7 @@ export const clippingWidgetHtml = (backendUrl: string) => `<!DOCTYPE html>
   #clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; margin-top: 14px; }
   #clips:empty { display: none; }
   .tile { min-width: 0; }
-  .box { position: relative; aspect-ratio: 9 / 16; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: rgba(127, 127, 127, 0.12); color: var(--muted); font-size: 12px; text-align: center; padding: 6px; }
+  .box { position: relative; aspect-ratio: 9 / 16; border: 1px solid var(--border); border-radius: 16px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: rgba(127, 127, 127, 0.12); color: var(--muted); font-size: 12px; text-align: center; padding: 6px; }
   .box img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
   .tile.bad .box { border-color: var(--bad); }
   .actions { display: none; position: absolute; left: 0; right: 0; bottom: 0; }
@@ -46,9 +48,11 @@ export const clippingWidgetHtml = (backendUrl: string) => `<!DOCTYPE html>
   .note:empty { display: none; }
   #error { color: var(--bad); margin-top: 12px; }
   #error:empty { display: none; }
+  ${ORBIT_FRAME_CSS}
 </style>
 </head>
 <body>
+${ORBIT_THEME_SCRIPT}${orbitFrame('Video clips')}
 <div id="app">
   <div id="title"></div>
   <div id="steps"></div>

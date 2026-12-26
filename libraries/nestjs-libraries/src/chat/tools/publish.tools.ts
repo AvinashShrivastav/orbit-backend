@@ -1,3 +1,4 @@
+import { card, CardView } from '@gitroom/nestjs-libraries/chat/ui/cards.widget';
 import { AgentToolInterface } from '@gitroom/nestjs-libraries/chat/agent.tool.interface';
 import { checkAuth } from '@gitroom/nestjs-libraries/chat/auth.context';
 import { createTool } from '@mastra/core/tools';
@@ -10,11 +11,11 @@ const ann = (title: string, ro: boolean, destructive = false) => ({ annotations:
 const out = z.object({ output: z.any() });
 
 // one helper keeps the tools short: a name, a description, an input shape and a handler
-const make = (id: string, title: string, description: string, ro: boolean, destructive: boolean, input: z.ZodObject<any>, run: (i: any, o: string) => Promise<any>) =>
+const make = (id: string, title: string, description: string, ro: boolean, destructive: boolean, input: z.ZodObject<any>, run: (i: any, o: string) => Promise<any>, view?: CardView) =>
   createTool({
     id,
     description,
-    mcp: ann(title, ro, destructive),
+    mcp: { ...ann(title, ro, destructive), ...(view ? { _meta: card(view) } : {}) },
     inputSchema: input,
     outputSchema: out,
     execute: async (i: any, ctx: any) => { checkAuth(i, ctx); return { output: await run(i, org(ctx)) }; },
@@ -42,7 +43,7 @@ export class QueueListTool implements AgentToolInterface {
     return make('queueList', 'Read the queue',
       'List the upcoming scheduled posts of every account in the order they will go out, with each account\'s weekly slots. Optionally pass nextSlotsFor (account ids) to also get the next free slot of those accounts.',
       true, false, z.object({ nextSlotsFor: z.array(z.string()).optional() }),
-      async (i, o) => ({ accounts: await this._p.queue(o), ...(i.nextSlotsFor?.length ? { nextSlots: await this._p.nextSlots(o, i.nextSlotsFor) } : {}) }));
+      async (i, o) => ({ accounts: await this._p.queue(o), ...(i.nextSlotsFor?.length ? { nextSlots: await this._p.nextSlots(o, i.nextSlotsFor) } : {}) }), 'queue');
   }
 }
 
@@ -54,7 +55,7 @@ export class QueueAddTool implements AgentToolInterface {
     return make('queueAdd', 'Add a post to the queue',
       'Schedule a post on the next free posting slot of each account given (see queueSlots). parts[0] is the post, any further part is a thread part or the first comment, only where the platform supports comments (check integrationSchema). Content is HTML, each line wrapped in <p>. Tags that do not exist are created. Set type draft to save a draft at the slot time instead. Fails if an account has no slots.',
       false, false, z.object({ integrationIds: z.array(z.string()).min(1), parts: z.array(z.object({ content: z.string(), image: z.array(z.object({ id: z.string().optional(), path: z.string() })).optional() })).min(1), tags: z.array(z.string()).optional(), type: z.enum(['schedule', 'draft']).optional() }),
-      (i, o) => this._p.addToQueue(o, i));
+      (i, o) => this._p.addToQueue(o, i), 'draft');
   }
 }
 

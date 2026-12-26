@@ -202,7 +202,7 @@ If the post is published but Orbit does not know its id on the platform, the res
                     content: post.content || '',
                     platform: post.integration?.providerIdentifier || '',
                     integrationName: post.integration?.name || '',
-                    previewUrl: `${process.env.FRONTEND_URL}/p/${post.id}?share=true`,
+                    previewUrl: `${process.env.FRONTEND_URL}/#/calendar`,
                   },
                 }
               : {}),

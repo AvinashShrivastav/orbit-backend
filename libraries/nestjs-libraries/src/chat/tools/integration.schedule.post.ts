@@ -9,7 +9,7 @@ import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import { AllProvidersSettings } from '@gitroom/nestjs-libraries/dtos/posts/providers-settings/all.providers.settings';
 import { Integration } from '@prisma/client';
 import { checkAuth } from '@gitroom/nestjs-libraries/chat/auth.context';
-import { POSTS_WIDGET_URI } from '@gitroom/nestjs-libraries/chat/ui/posts.widget';
+import { card } from '@gitroom/nestjs-libraries/chat/ui/cards.widget';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import {
@@ -85,11 +85,7 @@ export class IntegrationSchedulePostTool implements AgentToolInterface {
           openWorldHint: true,
         },
         // apps that support MCP Apps show the created posts in a widget
-        _meta: {
-          ui: {
-            resourceUri: POSTS_WIDGET_URI,
-          },
-        },
+        _meta: card('posts'),
       },
       description: `
 Use this when the user wants to create a draft, scheduled, or immediate social media post on their connected channels, based on the integrationSchema tool.
@@ -104,7 +100,7 @@ A single LinkedIn post with one comment
 - postsAndComments array length will be one
 
 Do not use this to update or delete existing posts.
-On success, each item in output contains a previewUrl the user can open to see the post.
+On success, each item in output contains a previewUrl that opens the calendar, where the user can see the post.
 If validation fails, the result contains output.errors describing what to fix; the call can be retried with corrected parameters.
 `,
       inputSchema: z.object({
@@ -320,7 +316,7 @@ If validation fails, the result contains output.errors describing what to fix; t
           finalOutput.push(
             ...output.map((p) => ({
               ...p,
-              previewUrl: `${process.env.FRONTEND_URL}/p/${p.postId}?share=true`,
+              previewUrl: `${process.env.FRONTEND_URL}/#/calendar`,
               // the channel, as postsListTool names it
               integrationName: integration.name,
               platform: integration.providerIdentifier,

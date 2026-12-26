@@ -35,7 +35,7 @@ import { WhatsappTemplatesListTool, WhatsappTemplateCreateTool, WhatsappSendTool
 import { ExternalToolsListTool, ExternalToolCallTool } from '@gitroom/nestjs-libraries/chat/tools/external.mcp.tools';
 import { FeedsListTool, FeedAddTool } from '@gitroom/nestjs-libraries/chat/tools/feeds.tools';
 import { IdeasListTool, IdeaSaveTool, TemplatesListTool, TemplateSaveTool, SavedRepliesListTool, SavedReplySaveTool, PostNotesTool } from '@gitroom/nestjs-libraries/chat/tools/orbit.tools';
-import { BrandSearchTool, BrandRulesTool, BrandTodosTool, BrandDocumentSaveTool } from '@gitroom/nestjs-libraries/chat/tools/brand.tools';
+import { BrandSearchTool, BrandRulesTool, BrandTodosTool, BrandDocumentSaveTool, ApprovalsListTool } from '@gitroom/nestjs-libraries/chat/tools/brand.tools';
 import { QueueSlotsTool, QueueListTool, QueueAddTool, QueueReorderTool, TagsTool, ChannelGroupsTool, HashtagGroupsTool, PostDuplicateTool } from '@gitroom/nestjs-libraries/chat/tools/publish.tools';
 
 export const toolList = [
@@ -94,6 +94,7 @@ export const toolList = [
   BrandRulesTool,
   BrandTodosTool,
   BrandDocumentSaveTool,
+  ApprovalsListTool,
   QueueSlotsTool,
   QueueListTool,
   QueueAddTool,

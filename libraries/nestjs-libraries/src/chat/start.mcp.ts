@@ -13,7 +13,7 @@ import { createOAuthMiddleware } from './oauth-middleware';
 import { UPLOAD_WIDGET_URI, uploadWidgetHtml } from '@gitroom/nestjs-libraries/chat/ui/upload.widget';
 import { CLIPPING_WIDGET_URI, clippingWidgetHtml } from '@gitroom/nestjs-libraries/chat/ui/clipping.widget';
 import { ANALYTICS_WIDGET_URI, analyticsWidgetHtml } from '@gitroom/nestjs-libraries/chat/ui/analytics.widget';
-import { POSTS_WIDGET_URI, postsWidgetHtml } from '@gitroom/nestjs-libraries/chat/ui/posts.widget';
+import { CARD_VIEWS, CardView, cardHtml, cardUri, ORBIT_FONTS } from '@gitroom/nestjs-libraries/chat/ui/cards.widget';
 import { UploadFactory } from '@gitroom/nestjs-libraries/upload/upload.factory';
 import { McpRelayService } from '@gitroom/nestjs-libraries/chat/mcp.relay.service';
 const fixAcceptHeader = (req: Request) => {
@@ -123,10 +123,10 @@ export const startMcp = async (app: INestApplication) => {
       description: 'Upload an image or video from the device to the media library',
       html: uploadWidgetHtml(backendUrl!),
       meta: {
-        csp: { connectDomains: [new URL(backendUrl!).origin] },
+        csp: { connectDomains: [new URL(backendUrl!).origin], resourceDomains: ORBIT_FONTS },
         // the "Copy link" button of the uploaded media
         permissions: { clipboardWrite: {} },
-        prefersBorder: true,
+        prefersBorder: false,
         preferredDisplayMode: 'fullscreen',
       },
     },
@@ -136,34 +136,34 @@ export const startMcp = async (app: INestApplication) => {
       html: analyticsWidgetHtml(process.env.FRONTEND_URL!),
       meta: {
         // the platform icon of a post comes from the app
-        csp: { resourceDomains: [frontendOrigin] },
-        prefersBorder: true,
-        preferredDisplayMode: 'fullscreen',
-      },
-    },
-    [POSTS_WIDGET_URI]: {
-      name: 'Posts',
-      description: 'Posts listed or just created, by day, with a link to their preview',
-      html: postsWidgetHtml(process.env.FRONTEND_URL!),
-      meta: {
-        // the platform icons come from the app, the pictures of the posts and
-        // of the channels from wherever the storage serves files; a channel
-        // picture on Cloudflare Images is kept there (IntegrationService)
-        csp: {
-          resourceDomains: [
-            frontendOrigin,
-            ...(storageOrigin && storageOrigin !== frontendOrigin ? [storageOrigin] : []),
-            'https://imagedelivery.net',
-          ],
-        },
-        // no frame: the widget is transparent and its tiles take the host's
-        // colors, so it sits in the conversation like the host's own cards
+        csp: { resourceDomains: [frontendOrigin, ...ORBIT_FONTS] },
         prefersBorder: false,
-        // created posts open big; postsListTool shares the widget, so a list
-        // opens big too, also the lookup before an edit or post analytics
         preferredDisplayMode: 'fullscreen',
       },
     },
+    // Orbit's own cards, all one design. They stay in the conversation
+    ...Object.fromEntries(
+      (Object.keys(CARD_VIEWS) as CardView[]).map((view) => [
+        cardUri(view),
+        {
+          name: CARD_VIEWS[view][0],
+          description: CARD_VIEWS[view][1],
+          html: cardHtml(view, process.env.FRONTEND_URL!),
+          meta: {
+            // the icons come from the app, pictures from wherever the storage serves them
+            csp: {
+              resourceDomains: [
+                frontendOrigin,
+                ...(storageOrigin && storageOrigin !== frontendOrigin ? [storageOrigin] : []),
+                'https://imagedelivery.net',
+                ...ORBIT_FONTS,
+              ],
+            },
+            prefersBorder: false,
+          },
+        },
+      ])
+    ),
     ...(UploadFactory.clippingEnabled()
       ? {
           [CLIPPING_WIDGET_URI]: {
@@ -174,11 +174,11 @@ export const startMcp = async (app: INestApplication) => {
               csp: {
                 connectDomains: [new URL(backendUrl!).origin],
                 // the thumbnails of the clips live wherever the storage serves files
-                ...(storageOrigin ? { resourceDomains: [storageOrigin] } : {}),
+                resourceDomains: [...(storageOrigin ? [storageOrigin] : []), ...ORBIT_FONTS],
               },
               // the "Copy link" button of a clip
               permissions: { clipboardWrite: {} },
-              prefersBorder: true,
+              prefersBorder: false,
               preferredDisplayMode: 'fullscreen',
             },
           },

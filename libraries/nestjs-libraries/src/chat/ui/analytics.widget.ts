@@ -1,3 +1,4 @@
+import { ORBIT_FONT_IMPORT, ORBIT_FRAME_CSS, ORBIT_THEME_SCRIPT, orbitFrame } from '@gitroom/nestjs-libraries/chat/ui/cards.widget';
 export const ANALYTICS_WIDGET_URI = 'ui://orbit/analytics';
 
 // MCP Apps (SEP-1865) widget, same shape as the upload widget: a single
@@ -13,12 +14,13 @@ export const analyticsWidgetHtml = (frontendUrl: string) => `<!DOCTYPE html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>
-  :root { color-scheme: light dark; --bg: #ffffff; --fg: #0e0e0e; --muted: #777b7f; --border: #eaecee; --tile: #f5f7f9; --hover: #eceef1; --accent: #612bd3; --up: #32d583; --down: #f97066; --bad: #cf222e; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #1a1919; --fg: #ffffff; --muted: #999999; --border: #2b2b2b; --tile: #1e1d1d; --hover: #252424; --bad: #f85149; } }
+  ${ORBIT_FONT_IMPORT}
+  :root { --bg: #ffffff; --fg: #101828; --muted: #777b7f; --border: #E4E7EC; --tile: #F2F4F7; --hover: #eceef1; --accent: #2F5BEA; --up: #32d583; --down: #f97066; --bad: #cf222e; }
+  :root[data-theme="dark"] { --bg: #0F1524; --fg: #ffffff; --muted: #999999; --border: #252E44; --tile: #182036; --hover: #252E44; --bad: #f85149; }
   * { box-sizing: border-box; }
   /* the padding is on #app, not on body: ChatGPT sizes the frame to the body's
      content, so a body padding is cut off at the top and the bottom */
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
   #app { padding: 24px; }
   #head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; }
   #head b { font-weight: 600; }
@@ -26,11 +28,11 @@ export const analyticsWidgetHtml = (frontendUrl: string) => `<!DOCTYPE html>
   #head:empty { display: none; }
   #tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
   #tiles:empty { display: none; }
-  .tile { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; text-align: start; font: inherit; color: inherit; background: var(--tile); }
+  .tile { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--border); border-radius: 16px; overflow: hidden; text-align: start; font: inherit; color: inherit; background: var(--tile); }
   button.tile { cursor: pointer; }
   button.tile:hover, .tile.on { background: var(--hover); }
   .tile.on::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); }
-  .label { font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .label { font-size: 11px; font-weight: 500; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .value { font-size: 24px; line-height: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .context { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 18px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
   .context span { overflow: hidden; text-overflow: ellipsis; }
@@ -38,7 +40,7 @@ export const analyticsWidgetHtml = (frontendUrl: string) => `<!DOCTYPE html>
   .context .change { flex-shrink: 0; padding: 0 6px; border-radius: 6px; font-weight: 600; }
   .change.up { color: var(--up); background: rgba(50, 213, 131, 0.1); }
   .change.down { color: var(--down); background: rgba(249, 112, 102, 0.1); }
-  .panel { position: relative; margin-top: 16px; padding: 16px; border: 1px solid var(--border); border-radius: 8px; }
+  .panel { position: relative; margin-top: 16px; padding: 16px; border: 1px solid var(--border); border-radius: 16px; }
   .panel .title { font-weight: 600; font-size: 13px; margin-bottom: 8px; }
   #chart svg { display: block; width: 100%; height: 220px; overflow: visible; touch-action: pan-y; }
   #chart text { fill: var(--muted); font-size: 11px; }
@@ -46,13 +48,13 @@ export const analyticsWidgetHtml = (frontendUrl: string) => `<!DOCTYPE html>
   #tip { position: absolute; z-index: 1; display: none; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); font-size: 12px; white-space: nowrap; pointer-events: none; }
   #tip b { display: block; font-variant-numeric: tabular-nums; }
   .bar { position: relative; display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; padding: 6px 8px; border-radius: 6px; font-size: 12px; overflow: hidden; }
-  .bar i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 6px; background: rgba(97, 43, 211, 0.15); }
+  .bar i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 6px; background: rgba(47, 91, 234, 0.15); }
   .bar span { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bar span + span { flex-shrink: 0; font-variant-numeric: tabular-nums; }
   #empty { color: var(--muted); }
   #empty:empty, #error:empty { display: none; }
   #error { color: var(--bad); }
-  .card { display: block; width: 100%; margin: 0 0 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 8px; text-align: start; font: inherit; color: inherit; background: var(--tile); }
+  .card { display: block; width: 100%; margin: 0 0 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 16px; text-align: start; font: inherit; color: inherit; background: var(--tile); }
   button.card { cursor: pointer; }
   button.card:hover { background: var(--hover); }
   .who { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
@@ -63,9 +65,11 @@ export const analyticsWidgetHtml = (frontendUrl: string) => `<!DOCTYPE html>
   .open { margin-left: auto; flex-shrink: 0; color: var(--muted); }
   .text { margin-top: 6px; white-space: pre-line; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
   .text:empty { display: none; }
+  ${ORBIT_FRAME_CSS}
 </style>
 </head>
 <body>
+${ORBIT_THEME_SCRIPT}${orbitFrame('Insights')}
 <div id="app">
   <div id="head"></div>
   <div id="post"></div>
@@ -84,7 +88,7 @@ export const analyticsWidgetHtml = (frontendUrl: string) => `<!DOCTYPE html>
   // Platforms that only allow their official mark, like PlatformIcon in the
   // app: its own file and shape, never rounded or covered, never under its
   // minimum height (YouTube API Services Developer Policies III.F.2)
-  var MARKS = { youtube: { src: '/icons/platforms/youtube.svg', ratio: 396.533 / 277.776, minHeight: 20 } };
+  var MARKS = { youtube: { src: '/icons/youtube.svg', ratio: 396.533 / 277.776, minHeight: 20 } };
   var nextId = 1;
   var pending = {};
   var days = null;
@@ -243,7 +247,7 @@ export const analyticsWidgetHtml = (frontendUrl: string) => `<!DOCTYPE html>
       icon.alt = '';
       icon.addEventListener('error', function () { if (icon.parentNode) icon.parentNode.removeChild(icon); });
       var mark = Object.prototype.hasOwnProperty.call(MARKS, post.platform) ? MARKS[post.platform] : null;
-      icon.src = FRONTEND + (mark ? mark.src : '/icons/platforms/' + post.platform + '.png');
+      icon.src = FRONTEND + (mark ? mark.src : '/icons/' + post.platform + '.png');
       if (mark) {
         icon.style.height = mark.minHeight + 'px';
         icon.style.width = (mark.minHeight * mark.ratio).toFixed(1) + 'px';
@@ -314,8 +318,8 @@ export const analyticsWidgetHtml = (frontendUrl: string) => `<!DOCTYPE html>
     var picture = svg('svg', { viewBox: '0 0 ' + width + ' ' + height, role: 'img', 'aria-label': metric.label });
     var defs = svg('defs', {});
     var gradient = svg('linearGradient', { id: 'fill', x1: '0', y1: '0', x2: '0', y2: '1' });
-    gradient.appendChild(svg('stop', { offset: '0', 'stop-color': '#612bd3', 'stop-opacity': '0.15' }));
-    gradient.appendChild(svg('stop', { offset: '1', 'stop-color': '#612bd3', 'stop-opacity': '0' }));
+    gradient.appendChild(svg('stop', { offset: '0', 'stop-color': '#2F5BEA', 'stop-opacity': '0.15' }));
+    gradient.appendChild(svg('stop', { offset: '1', 'stop-color': '#2F5BEA', 'stop-opacity': '0' }));
     defs.appendChild(gradient);
     picture.appendChild(defs);
 
@@ -334,10 +338,10 @@ export const analyticsWidgetHtml = (frontendUrl: string) => `<!DOCTYPE html>
 
     var line = values.map(function (value, index) { return (index ? 'L' : 'M') + x(index) + ',' + y(value); }).join(' ');
     picture.appendChild(svg('path', { d: line + ' L' + x(values.length - 1) + ',' + y(min) + ' L' + x(0) + ',' + y(min) + ' Z', fill: 'url(#fill)' }));
-    picture.appendChild(svg('path', { d: line, fill: 'none', stroke: '#612bd3', 'stroke-width': '2', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    picture.appendChild(svg('path', { d: line, fill: 'none', stroke: '#2F5BEA', 'stroke-width': '2', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
 
     var guide = svg('line', { class: 'grid', y1: top, y2: height - bottom, visibility: 'hidden' });
-    var dot = svg('circle', { r: '4', fill: '#612bd3', visibility: 'hidden' });
+    var dot = svg('circle', { r: '4', fill: '#2F5BEA', visibility: 'hidden' });
     picture.appendChild(guide);
     picture.appendChild(dot);
 

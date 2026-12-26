@@ -1,3 +1,4 @@
+import { card } from '@gitroom/nestjs-libraries/chat/ui/cards.widget';
 import { AgentToolInterface } from '@gitroom/nestjs-libraries/chat/agent.tool.interface';
 import { checkAuth } from '@gitroom/nestjs-libraries/chat/auth.context';
 import { createTool } from '@mastra/core/tools';
@@ -16,7 +17,7 @@ export class IdeasListTool implements AgentToolInterface {
     return createTool({
       id: 'ideasList',
       description: 'List the ideas on the Ideas board (columns: idea, drafting, ready, posted) with tags. Use it to find something to write about.',
-      mcp: ann('List ideas', true),
+      mcp: { ...ann('List ideas', true), _meta: card('ideas') },
       inputSchema: z.object({ status: z.enum(['idea', 'drafting', 'ready', 'posted']).optional() }),
       outputSchema: z.object({ output: z.any() }),
       execute: async (i, ctx) => { checkAuth(i, ctx); const all = await this._o.ideas(org(ctx)); return { output: i.status ? all.filter((x) => x.status === i.status) : all }; },

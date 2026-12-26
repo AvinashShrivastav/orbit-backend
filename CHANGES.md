@@ -19,6 +19,7 @@ Modified by the Orbit project in 2026. Main differences:
 - Destinations can be locked for new accounts with `LOCKED_PROVIDERS`, except for chosen owners
 - A welcome email after sign-up and a confirmation for a waitlist form (`TEAM_EMAIL_*`)
 - Disconnecting an account erases its login keys, and deleting an account erases its organisations' content and files
+- Cards in the chat (MCP Apps) for posts, accounts, queue, inbox, ideas, approvals, brand documents and email
 - Agency directory routes and a feature status route
 - The product name in messages changed to Orbit
 - Postiz's web app, browser extension, SDK and command-line tool are not included

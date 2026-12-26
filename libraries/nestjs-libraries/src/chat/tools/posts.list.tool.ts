@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { Injectable } from '@nestjs/common';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 import { checkAuth } from '@gitroom/nestjs-libraries/chat/auth.context';
-import { POSTS_WIDGET_URI } from '@gitroom/nestjs-libraries/chat/ui/posts.widget';
+import { card } from '@gitroom/nestjs-libraries/chat/ui/cards.widget';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 
@@ -35,11 +35,7 @@ export class PostsListTool implements AgentToolInterface {
           openWorldHint: false,
         },
         // apps that support MCP Apps show the posts by day in a widget
-        _meta: {
-          ui: {
-            resourceUri: POSTS_WIDGET_URI,
-          },
-        },
+        _meta: card('posts'),
       },
       description: `
 List the organization's posts scheduled to be published between two dates (the same data as the "List Posts" API endpoint).
