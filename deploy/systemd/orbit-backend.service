@@ -1,0 +1,17 @@
+[Unit]
+Description=Orbit backend (NestJS)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=orbit
+WorkingDirectory=/opt/orbit/postiz-app/apps/backend
+EnvironmentFile=/opt/orbit/postiz-app/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node --experimental-require-module --max-old-space-size=768 ./dist/apps/backend/src/main.js
+Restart=always
+RestartSec=5
+MemoryMax=1200M
+
+[Install]
+WantedBy=multi-user.target

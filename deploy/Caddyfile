@@ -1,0 +1,11 @@
+# Caddy gets and renews HTTPS certificates by itself. Needs ports 80 and 443 open.
+# API_HOST and SHORT_HOST come from deploy/.env (use <ip-with-dashes>.sslip.io names until you own a domain).
+{$API_HOST} {
+	encode gzip
+	reverse_proxy 127.0.0.1:3000
+}
+
+{$SHORT_HOST} {
+	encode gzip
+	reverse_proxy 127.0.0.1:3001
+}

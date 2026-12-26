@@ -1,0 +1,17 @@
+[Unit]
+Description=Orbit orchestrator (Temporal worker, publishes posts)
+After=network-online.target docker.service orbit-backend.service
+Wants=network-online.target
+
+[Service]
+User=orbit
+WorkingDirectory=/opt/orbit/postiz-app/apps/orchestrator
+EnvironmentFile=/opt/orbit/postiz-app/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node --experimental-require-module --max-old-space-size=768 ./dist/apps/orchestrator/src/main.js
+Restart=always
+RestartSec=5
+MemoryMax=1200M
+
+[Install]
+WantedBy=multi-user.target

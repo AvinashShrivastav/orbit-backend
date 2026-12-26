@@ -1,0 +1,98 @@
+# Always-on infrastructure for the VM. The backend and orchestrator run under systemd (see systemd/).
+# One Postgres holds three databases (app, kutt, temporal). Temporal runs WITHOUT Elasticsearch.
+# Everything binds to 127.0.0.1; only Caddy is public (ports 80/443).
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_PASSWORD: ${PG_SUPERUSER_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      KUTT_DB_PASSWORD: ${KUTT_DB_PASSWORD}
+      TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD}
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=100", "-c", "work_mem=4MB"]
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 20
+    mem_limit: 512m
+
+  redis:
+    image: redis:7-alpine
+    restart: always
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: [redisdata:/data]
+    mem_limit: 192m
+
+  temporal:
+    image: temporalio/auto-setup:1.28.1
+    restart: always
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD}
+      POSTGRES_SEEDS: postgres
+      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/prod.yaml
+      TEMPORAL_NAMESPACE: default
+      # The sample Custom*Field attributes use up the 3 Text slots that Postgres-backed visibility allows,
+      # and Orbit needs 2 of them (organizationId, postId).
+      SKIP_ADD_CUSTOM_SEARCH_ATTRIBUTES: "true"
+      # no ENABLE_ES: advanced visibility (custom search attributes) uses Postgres instead
+    ports: ["127.0.0.1:7233:7233"]
+    volumes:
+      - ./dynamicconfig:/etc/temporal/config/dynamicconfig:ro
+    mem_limit: 512m
+
+  kutt:
+    image: kutt/kutt:latest
+    restart: always
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+    environment:
+      PORT: 3000
+      DEFAULT_DOMAIN: ${SHORT_HOST}
+      SITE_NAME: ${SHORT_SITE_NAME:-Links}
+      JWT_SECRET: ${KUTT_JWT_SECRET}
+      TRUST_PROXY: "true"
+      DB_CLIENT: pg
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: kutt
+      DB_USER: kutt
+      DB_PASSWORD: ${KUTT_DB_PASSWORD}
+      REDIS_ENABLED: "true"
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      # create the admin account first with registration open, then set this to true and restart
+      DISALLOW_REGISTRATION: ${KUTT_DISALLOW_REGISTRATION:-false}
+      DISALLOW_ANONYMOUS_LINKS: "true"
+    ports: ["127.0.0.1:3001:3000"]
+    mem_limit: 256m
+
+  caddy:
+    image: caddy:2-alpine
+    restart: always
+    network_mode: host
+    environment:
+      API_HOST: ${API_HOST}
+      SHORT_HOST: ${SHORT_HOST}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    mem_limit: 128m
+
+volumes:
+  pgdata:
+  redisdata:
+  caddydata:
+  caddyconfig:
