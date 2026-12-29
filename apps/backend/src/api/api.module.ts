@@ -7,6 +7,7 @@ import { StripeService } from '@gitroom/nestjs-libraries/services/stripe.service
 import { PaymentController } from '@gitroom/backend/api/routes/payment.controller';
 import { PaymentService } from '@gitroom/nestjs-libraries/services/payment/payment.service';
 import { PaymentProviderManager } from '@gitroom/nestjs-libraries/services/payment/payment.provider.manager';
+import { DodoProvider } from '@gitroom/nestjs-libraries/services/payment/providers/dodo.provider';
 import { RevenueCatProvider } from '@gitroom/nestjs-libraries/services/payment/providers/revenuecat.provider';
 import { AnalyticsController } from '@gitroom/backend/api/routes/analytics.controller';
 import { PoliciesGuard } from '@gitroom/backend/services/auth/permissions/permissions.guard';
@@ -139,6 +140,7 @@ const authenticatedController = [
     PaymentService,
     PaymentProviderManager,
     RevenueCatProvider,
+    DodoProvider,
     OpenaiService,
     ExtractContentService,
     AuthMiddleware,

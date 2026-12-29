@@ -1,3 +1,4 @@
+import { billingOn } from '@gitroom/nestjs-libraries/services/payment/billing';
 import { Injectable } from '@nestjs/common';
 import { pricing } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
 import { SubscriptionRepository } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/subscription.repository';
@@ -140,6 +141,11 @@ export class SubscriptionService {
   ) {
     if (!organizationId) {
       return false;
+    }
+
+    // while plans are not enforced, buying or ending one (a test payment too) must never touch accounts or people
+    if (!billingOn()) {
+      return true;
     }
 
     const getCurrentSubscription =

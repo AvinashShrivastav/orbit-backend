@@ -32,14 +32,30 @@ import { hasExtension } from '@gitroom/helpers/utils/has.extension';
 import { isAllowedUploadPath } from '@gitroom/helpers/utils/valid.url.path';
 
 const OAUTH2_TOKEN_PREFIX = 'oauth2:';
+// 'media' replaced 'media.write'; the library's own list does not know it yet
 const OAUTH2_SCOPES = [
   'tweet.read',
   'tweet.write',
   'users.read',
-  'media.write',
+  'media',
   'like.read',
   'offline.access',
-];
+] as any[];
+
+// A client for a stored X connection; the inbox uses it too.
+export const xClient = (accessToken: string) => {
+  if (accessToken.startsWith(OAUTH2_TOKEN_PREFIX)) {
+    return new TwitterApi(accessToken.slice(OAUTH2_TOKEN_PREFIX.length));
+  }
+
+  const [accessTokenSplit, accessSecretSplit] = accessToken.split(':');
+  return new TwitterApi({
+    appKey: process.env.X_API_KEY!,
+    appSecret: process.env.X_API_SECRET!,
+    accessToken: accessTokenSplit,
+    accessSecret: accessSecretSplit,
+  });
+};
 
 // Travels through the workflow history between postPending, checkPostStatus
 // and finalizePost - keep it small JSON (media ids and the tweet content).
@@ -583,17 +599,7 @@ export class XProvider extends SocialAbstract implements SocialProvider {
   }
 
   private async getClient(accessToken: string) {
-    if (accessToken.startsWith(OAUTH2_TOKEN_PREFIX)) {
-      return new TwitterApi(accessToken.slice(OAUTH2_TOKEN_PREFIX.length));
-    }
-
-    const [accessTokenSplit, accessSecretSplit] = accessToken.split(':');
-    return new TwitterApi({
-      appKey: process.env.X_API_KEY!,
-      appSecret: process.env.X_API_SECRET!,
-      accessToken: accessTokenSplit,
-      accessSecret: accessSecretSplit,
-    });
+    return xClient(accessToken);
   }
 
   private authorization(method: string, url: string, accessToken: string) {

@@ -1,5 +1,7 @@
+import { pricing } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
+import { billingOn } from '@gitroom/nestjs-libraries/services/payment/billing';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
-import { Role, ShortLinkPreference, SubscriptionTier } from '@prisma/client';
+import { Role, ShortLinkPreference, } from '@prisma/client';
 import { Injectable } from '@nestjs/common';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { CreateOrgUserDto } from '@gitroom/nestjs-libraries/dtos/auth/create.org.user.dto';
@@ -452,9 +454,12 @@ export class OrganizationRepository {
       });
 
     if (
-      process.env.STRIPE_PUBLISHABLE_KEY &&
-      checkForSubscription?.subscription?.subscriptionTier ===
-        SubscriptionTier.STANDARD
+      billingOn() &&
+      (await this._userOrg.model.userOrganization.count({
+        where: { organizationId: orgId, disabled: false },
+      })) >=
+        (pricing[checkForSubscription?.subscription?.subscriptionTier || 'FREE']
+          .people || 1)
     ) {
       return false;
     }

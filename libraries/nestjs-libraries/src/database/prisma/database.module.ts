@@ -21,6 +21,8 @@ import { EncryptionService } from '@gitroom/nestjs-libraries/services/encryption
 import { StripeService } from '@gitroom/nestjs-libraries/services/stripe.service';
 import { PaymentService } from '@gitroom/nestjs-libraries/services/payment/payment.service';
 import { PaymentProviderManager } from '@gitroom/nestjs-libraries/services/payment/payment.provider.manager';
+import { DodoProvider } from '@gitroom/nestjs-libraries/services/payment/providers/dodo.provider';
+import { CoverService } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/cover.service';
 import { RevenueCatProvider } from '@gitroom/nestjs-libraries/services/payment/providers/revenuecat.provider';
 import { AttributionService } from '@gitroom/nestjs-libraries/services/attribution/attribution.service';
 import { AttributionProviderManager } from '@gitroom/nestjs-libraries/services/attribution/attribution.provider.manager';
@@ -103,6 +105,8 @@ import { AdminStatsService } from '@gitroom/nestjs-libraries/database/prisma/adm
     PaymentService,
     PaymentProviderManager,
     RevenueCatProvider,
+    DodoProvider,
+    CoverService,
     AttributionService,
     AttributionProviderManager,
     LeadJourneyProvider,

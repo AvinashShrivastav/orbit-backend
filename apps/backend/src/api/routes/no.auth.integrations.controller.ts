@@ -1,3 +1,4 @@
+import { billingOn } from '@gitroom/nestjs-libraries/services/payment/billing';
 import {
   Body,
   Controller,
@@ -231,7 +232,7 @@ export class NoAuthIntegrationsController {
     }
 
     if (
-      process.env.STRIPE_PUBLISHABLE_KEY &&
+      billingOn() &&
       org.isTrailing &&
       (await this._integrationService.checkPreviousConnections(
         org.id,

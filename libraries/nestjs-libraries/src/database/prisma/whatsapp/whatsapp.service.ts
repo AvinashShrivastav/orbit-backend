@@ -1,6 +1,7 @@
 import { HttpException, Injectable } from '@nestjs/common';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
+import { EncryptionService } from '@gitroom/nestjs-libraries/services/encryption.service';
 import {
   graph,
   mediaMessage,
@@ -48,7 +49,8 @@ const describe = (m: any): { text: string; type: string } => {
 export class WhatsappService {
   constructor(
     private _integrations: PrismaRepository<'integration'>,
-    private _items: PrismaRepository<'inboxItems'>
+    private _items: PrismaRepository<'inboxItems'>,
+    private _encryption: EncryptionService
   ) {}
 
   // ---- the stored connection ----
@@ -59,14 +61,15 @@ export class WhatsappService {
       return {};
     }
   }
-  private creds(i: any): WhatsappCreds {
+  private async creds(i: any): Promise<WhatsappCreds> {
     const d = this.details(i);
-    return { accessToken: i.token, businessAccountId: String(d.businessAccountId || ''), phoneNumberId: i.internalId, appSecret: d.appSecret, verifyToken: d.verifyToken };
+    // the token is stored encrypted
+    return { accessToken: await this._encryption.decrypt(i.token), businessAccountId: String(d.businessAccountId || ''), phoneNumberId: i.internalId, appSecret: d.appSecret, verifyToken: d.verifyToken };
   }
   private async account(org: string, id: string) {
     const i = await this._integrations.model.integration.findFirst({ where: { id, organizationId: org, providerIdentifier: 'whatsapp', deletedAt: null } });
     if (!i) throw bad('WhatsApp account not found', 404);
-    return { i, c: this.creds(i) };
+    return { i, c: await this.creds(i) };
   }
   private wrap<T>(run: () => Promise<T>) {
     return run().catch((e) => {
@@ -251,7 +254,7 @@ export class WhatsappService {
       const accounts = await this._integrations.model.integration.findMany({ where: { providerIdentifier: 'whatsapp', deletedAt: null, internalId: { in: phoneIds } } });
       let stored = 0;
       for (const i of accounts) {
-        const c = this.creds(i);
+        const c = await this.creds(i);
         if (!c.appSecret || !signatureValid(raw, signature, c.appSecret)) continue;
         for (const ch of changes) {
           const v = ch.value || {};

@@ -1,3 +1,4 @@
+import { billingOn } from '@gitroom/nestjs-libraries/services/payment/billing';
 import { CreateOrgUserDto } from '@gitroom/nestjs-libraries/dtos/auth/create.org.user.dto';
 import { HttpException, Injectable } from '@nestjs/common';
 import { OrganizationRepository } from '@gitroom/nestjs-libraries/database/prisma/organizations/organization.repository';
@@ -191,6 +192,14 @@ export class OrganizationService {
   }
 
   async inviteTeamMember(org: Organization, user: User, body: AddTeamMemberDto) {
+    if (billingOn()) {
+      // @ts-ignore
+      const people = pricing[org?.subscription?.subscriptionTier || 'FREE'].people || 1;
+      const team = await this._organizationRepository.getTeam(org.id);
+      if ((team?.users.length || 0) >= people) {
+        throw new HttpException(`Your plan is for ${people} ${people === 1 ? 'person' : 'people'}. Choose a bigger plan to invite more.`, 400);
+      }
+    }
     const timeLimit = dayjs().add(2, 'day').format('YYYY-MM-DD HH:mm:ss');
     const id = makeId(5);
     // only the invite fields, the body can carry undeclared properties
@@ -227,7 +236,7 @@ export class OrganizationService {
     const tier =
       // @ts-ignore
       org?.subscription?.subscriptionTier ||
-      (!process.env.STRIPE_PUBLISHABLE_KEY ? 'ULTIMATE' : 'FREE');
+      (!billingOn() ? 'ULTIMATE' : 'FREE');
 
     if (!pricing[tier].team_members) {
       throw new HttpException(

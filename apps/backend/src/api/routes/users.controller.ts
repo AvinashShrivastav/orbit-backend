@@ -1,3 +1,5 @@
+import { CoverService } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/cover.service';
+import { billingOn } from '@gitroom/nestjs-libraries/services/payment/billing';
 import {
   Body,
   Controller,
@@ -48,7 +50,8 @@ export class UsersController {
     private _authService: AuthService,
     private _orgService: OrganizationService,
     private _userService: UsersService,
-    private _trackService: TrackService
+    private _trackService: TrackService,
+    private _cover: CoverService
   ) {}
 
   @Get('/chatbase-token')
@@ -97,26 +100,33 @@ export class UsersController {
       throw new HttpForbiddenException();
     }
 
+    // a workspace nobody pays for yet may still have a right to a plan (the free start, or its owner's plan)
+    // @ts-ignore
+    if (billingOn() && !organization.subscription && (await this._cover.cover(organization.id).catch(() => false))) {
+      // @ts-ignore
+      organization.subscription = await this._subscriptionService.getSubscriptionByOrganizationId(organization.id);
+    }
+
     const impersonate = req.cookies.impersonate || req.headers.impersonate;
     // @ts-ignore
     return {
       ...user,
       orgId: organization.id,
-      totalChannels: !process.env.STRIPE_PUBLISHABLE_KEY
+      totalChannels: !billingOn()
         ? 10000
         : // @ts-ignore
           organization?.subscription?.totalChannels || pricing.FREE.channel,
       tier:
         // @ts-ignore
         organization?.subscription?.subscriptionTier ||
-        (!process.env.STRIPE_PUBLISHABLE_KEY ? 'ULTIMATE' : 'FREE'),
+        (!billingOn() ? 'ULTIMATE' : 'FREE'),
       // @ts-ignore
       role: organization?.users[0]?.role,
       // @ts-ignore
       isLifetime: !!organization?.subscription?.isLifetime,
       admin: !!user.isSuperAdmin,
       impersonate: !!impersonate,
-      isTrailing: !process.env.STRIPE_PUBLISHABLE_KEY
+      isTrailing: !billingOn()
         ? false
         : organization?.isTrailing,
       allowTrial: organization?.allowTrial,

@@ -242,7 +242,7 @@ export class PublishService {
   }
 
   // schedule one post on the next free slot of each account
-  async addToQueue(org: string, b: { integrationIds: string[]; parts: { content: string; image?: any[] }[]; tags?: string[]; type?: 'schedule' | 'draft' }) {
+  async addToQueue(org: string, b: { integrationIds: string[]; parts: { content: string; image?: any[] }[]; tags?: string[]; type?: 'schedule' | 'draft'; settings?: Record<string, any> }) {
     const slots = await this.nextSlots(org, b.integrationIds || []);
     const bad = slots.find((s) => !s.date);
     if (bad) throw new BadRequestException(bad.reason || 'No free slot');
@@ -253,7 +253,13 @@ export class PublishService {
     const posts: any[] = [];
     for (const s of slots) {
       const integration = await this._integrations.model.integration.findFirst({ where: { id: s.integrationId, organizationId: org, deletedAt: null } });
-      posts.push({ integration: { id: s.integrationId }, group: group(), date: s.date, settings: { __type: integration!.providerIdentifier }, value: b.parts.filter((_, i) => i === 0 || canComment(integration!.providerIdentifier)).map((p) => ({ content: p.content, delay: 0, image: p.image || [] })) });
+      posts.push({ integration: { id: s.integrationId }, group: group(), date: s.date, settings: { ...(b.settings?.[s.integrationId] || {}), __type: integration!.providerIdentifier }, value: b.parts.filter((_, i) => i === 0 || canComment(integration!.providerIdentifier)).map((p) => ({ content: p.content, delay: 0, image: p.image || [] })) });
+    }
+    // Compose sends each channel's settings: check them like a post with a chosen time, so a missing one is told
+    // now and not when the slot comes. Agents queue without settings, as before.
+    if (b.settings && b.type !== 'draft') {
+      const wrong = (await this._postsService.validatePosts(org, posts)).find((v: any) => !v.valid || v.errors !== true || v.tooLong);
+      if (wrong) throw new BadRequestException(`${wrong.name}: ${!wrong.valid ? wrong.settingsError || 'Please fix the settings' : wrong.errors !== true ? wrong.errors : 'The post is too long'}`);
     }
     const body: any = await this._postsService.mapTypeToPost({ type: b.type || 'schedule', shortLink: false, date: when, tags, posts } as any, org);
     await this._postsService.createPost(org, body, 'WEB');

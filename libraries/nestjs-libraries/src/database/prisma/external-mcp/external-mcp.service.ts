@@ -11,11 +11,21 @@ const bad = (message: string, status = 400) => new HttpException(message, status
 
 type Secret = { headers?: Record<string, string>; oauth?: { clientInfo?: any; tokens?: any; verifier?: string } };
 
+// Services that only accept a registered app: one app for this whole Orbit, from the server's settings, so people
+// just sign in with their own account. Matched on the exact address, the secret must never go to another server.
+const CANVA_MCP = 'https://api.canva.com/connect/v1/mcp';
+const CANVA_MCP_OLD = 'https://mcp.canva.com/mcp'; // lets clients register themselves, then refuses their return address
+const sharedApp = (url: string): { client_id: string; client_secret: string } | undefined => {
+  const id = process.env.CANVA_MCP_CLIENT_ID?.trim();
+  const secret = process.env.CANVA_MCP_CLIENT_SECRET?.trim();
+  return url === CANVA_MCP && id && secret ? { client_id: id, client_secret: secret } : undefined;
+};
+
 // keeps the OAuth client, its tokens and the PKCE verifier in the server's encrypted secret,
 // the SDK refreshes the tokens through it
 class StoredOAuth implements OAuthClientProvider {
   captured?: URL;
-  constructor(private _secret: Secret, private _save: () => Promise<void>, private _redirect: string, private _state: string) {
+  constructor(private _secret: Secret, private _save: () => Promise<void>, private _redirect: string, private _state: string, private _shared?: { client_id: string; client_secret: string }) {
     this._secret.oauth = this._secret.oauth || {};
   }
   get redirectUrl() { return this._redirect; }
@@ -23,7 +33,8 @@ class StoredOAuth implements OAuthClientProvider {
     return { client_name: 'Orbit', redirect_uris: [this._redirect], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' };
   }
   state() { return this._state; }
-  clientInformation() { return this._secret.oauth!.clientInfo; }
+  // an app the person brought themselves comes first; the shared one is never written into the row
+  clientInformation() { return this._secret.oauth!.clientInfo || this._shared; }
   async saveClientInformation(info: any) { this._secret.oauth!.clientInfo = info; await this._save(); }
   tokens() { return this._secret.oauth!.tokens; }
   async saveTokens(tokens: any) { this._secret.oauth!.tokens = tokens; await this._save(); }
@@ -58,7 +69,7 @@ export class ExternalMcpService {
   private target(row: any, state = ''): { target: McpTarget; provider?: StoredOAuth } {
     const secret = this.readSecret(row);
     if (row.authType === 'oauth') {
-      const provider = new StoredOAuth(secret, async () => { await this.db.update({ where: { id: row.id }, data: { secret: AuthService.fixedEncryption(JSON.stringify(secret)) }, select: { id: true } }); }, this.redirect(), state || randomBytes(16).toString('hex'));
+      const provider = new StoredOAuth(secret, async () => { await this.db.update({ where: { id: row.id }, data: { secret: AuthService.fixedEncryption(JSON.stringify(secret)) }, select: { id: true } }); }, this.redirect(), state || randomBytes(16).toString('hex'), sharedApp(row.url));
       return { target: { url: row.url, authProvider: provider }, provider };
     }
     return { target: { url: row.url, headers: secret.headers } };
@@ -86,7 +97,8 @@ export class ExternalMcpService {
 
   async add(org: string, b: { name: string; url: string; authType?: string; headerName?: string; headerValue?: string; clientId?: string; clientSecret?: string }) {
     const name = String(b.name || '').trim();
-    const url = String(b.url || '').trim();
+    const given = String(b.url || '').trim();
+    const url = given === CANVA_MCP_OLD ? CANVA_MCP : given;
     if (!name) throw bad('Give the connection a name');
     if (process.env.DISABLE_SSRF_PROTECTION !== 'true' && !(await isSafePublicHttpsUrl(url))) throw bad('The address must be a public https:// URL');
     const authType = ['none', 'header', 'oauth'].includes(String(b.authType)) ? String(b.authType) : 'none';
@@ -99,9 +111,13 @@ export class ExternalMcpService {
     if (authType === 'oauth' && b.clientId?.trim()) {
       secret.oauth = { clientInfo: { client_id: b.clientId.trim(), ...(b.clientSecret?.trim() ? { client_secret: b.clientSecret.trim() } : {}) } };
     }
+    if (authType === 'oauth' && url === CANVA_MCP && !secret.oauth && !sharedApp(url)) throw bad('Canva is not set up on this Orbit yet');
     const taken = new Set((await this.db.findMany({ where: { organizationId: org, deletedAt: null }, select: { slug: true } })).map((x) => x.slug));
     let slug = slugify(name);
     for (let n = 2; taken.has(slug); n++) slug = `${slugify(name)}-${n}`;
+    // a removed connection still holds its short name (it is unique per workspace), so free it before using it again
+    const removed = await this.db.findFirst({ where: { organizationId: org, slug, deletedAt: { not: null } }, select: { id: true } });
+    if (removed) await this.db.update({ where: { id: removed.id }, data: { slug: `${slug}~${removed.id}` }, select: { id: true } });
     const row = await this.db.create({ data: { organizationId: org, name, slug, url, authType, secret: Object.keys(secret).length ? AuthService.fixedEncryption(JSON.stringify(secret)) : null, status: authType === 'oauth' ? 'needs_auth' : 'new' } });
     return authType === 'oauth' ? this.view(row) : this.refresh(org, row.id);
   }
@@ -133,8 +149,10 @@ export class ExternalMcpService {
 
   // ---- sign in with the other service (Higgsfield and others use OAuth) ----
   async startOauth(org: string, id: string) {
-    const row = await this.row(org, id);
+    let row = await this.row(org, id);
     if (row.authType !== 'oauth') throw bad('This connection does not use sign-in');
+    // connections made with Canva's old address move to the one that works; what they stored belonged to the old one
+    if (row.url === CANVA_MCP_OLD && sharedApp(CANVA_MCP)) row = await this.db.update({ where: { id: row.id }, data: { url: CANVA_MCP, secret: null } });
     const state = randomBytes(24).toString('hex');
     const { provider } = this.target(row, state);
     try {

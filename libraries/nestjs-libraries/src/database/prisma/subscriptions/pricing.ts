@@ -17,6 +17,12 @@ export interface PricingInnerInterface {
   public_api: boolean;
   webhooks: number;
   autoPost: boolean;
+  // plans that are sold: the name and the prices in rupees, how many people and how many workspaces (brands) share one plan
+  name?: string;
+  month_price_inr?: number;
+  year_price_inr?: number;
+  people?: number;
+  brands?: number;
 }
 export interface PricingInterface {
   [key: string]: PricingInnerInterface;
@@ -45,22 +51,27 @@ export const pricing: PricingInterface = {
   STANDARD: {
     current: 'STANDARD',
     month_price: 29,
-    year_price: 278,
-    channel: 5,
+    year_price: 290,
+    channel: 10,
     posts_per_month: 1000000,
     image_generation_count: 20,
-    team_members: false,
+    team_members: true,
     ai: true,
     community_features: false,
     featured_by_gitroom: false,
     import_from_channels: true,
-    image_generator: false,
+    image_generator: true,
     public_api: true,
     webhooks: 2,
     autoPost: false,
     generate_videos: 3,
     clipping_minutes: 60,
     automation_runs: 1000,
+    name: 'Launch',
+    month_price_inr: 1999,
+    year_price_inr: 19990,
+    people: 2,
+    brands: 1,
   },
   TEAM: {
     current: 'TEAM',
@@ -85,7 +96,7 @@ export const pricing: PricingInterface = {
   PRO: {
     current: 'PRO',
     month_price: 49,
-    year_price: 470,
+    year_price: 490,
     channel: 30,
     posts_per_month: 1000000,
     image_generation_count: 300,
@@ -101,11 +112,16 @@ export const pricing: PricingInterface = {
     generate_videos: 30,
     clipping_minutes: 300,
     automation_runs: 10000,
+    name: 'Growth',
+    month_price_inr: 3999,
+    year_price_inr: 39990,
+    people: 5,
+    brands: 3,
   },
   ULTIMATE: {
     current: 'ULTIMATE',
     month_price: 99,
-    year_price: 950,
+    year_price: 990,
     channel: 100,
     posts_per_month: 1000000,
     image_generation_count: 500,
@@ -121,5 +137,10 @@ export const pricing: PricingInterface = {
     generate_videos: 60,
     clipping_minutes: 600,
     automation_runs: 30000,
+    name: 'Scale',
+    month_price_inr: 7999,
+    year_price_inr: 79990,
+    people: 1000000,
+    brands: 10,
   },
 };

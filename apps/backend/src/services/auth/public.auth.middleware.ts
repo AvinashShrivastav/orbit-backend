@@ -1,3 +1,4 @@
+import { billingOn } from '@gitroom/nestjs-libraries/services/payment/billing';
 import { HttpStatus, Injectable, Logger, NestMiddleware } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
 import { Organization, Role } from '@prisma/client';
@@ -60,7 +61,7 @@ export class PublicAuthMiddleware implements NestMiddleware {
         }
       }
 
-      if (!!process.env.STRIPE_SECRET_KEY && !org.subscription) {
+      if (billingOn() && !org.subscription) {
         res
           .status(HttpStatus.UNAUTHORIZED)
           .json({ msg: 'No subscription found' });

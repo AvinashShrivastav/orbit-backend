@@ -1156,6 +1156,8 @@ export class PostsService {
           });
           const validationErrors = await validate(instance as object, {
             skipMissingProperties: false,
+            // a platform without settings (Kick) has an empty class, which is not an error
+            forbidUnknownValues: false,
           });
           settingsError = this.firstValidationError(validationErrors);
           valid = validationErrors.length === 0;

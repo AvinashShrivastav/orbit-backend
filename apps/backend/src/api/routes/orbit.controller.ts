@@ -4,6 +4,7 @@ import { GetUserFromRequest } from '@gitroom/nestjs-libraries/user/user.from.req
 import { Organization, User } from '@prisma/client';
 import { ApiTags } from '@nestjs/swagger';
 import { OrbitService, HOOK_EVENTS } from '@gitroom/nestjs-libraries/database/prisma/orbit/orbit.service';
+import { CoverService } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/cover.service';
 import { AiService } from '@gitroom/nestjs-libraries/database/prisma/orbit/ai.service';
 
 let started = false;
@@ -12,7 +13,7 @@ let started = false;
 @ApiTags('Orbit')
 @Controller('/')
 export class OrbitController {
-  constructor(private _o: OrbitService, private _ai: AiService) {
+  constructor(private _o: OrbitService, private _ai: AiService, private _cover: CoverService) {
     if (!started && process.env.ORBIT_TIMERS !== 'off') {
       started = true;
       const snap = async () => { try { await this._o.snapshotAllIfDue(); } catch (e) { console.log('Snapshot failed', e); } };
@@ -21,6 +22,9 @@ export class OrbitController {
       setInterval(snap, 6 * 3600e3);
       setTimeout(hooks, 45000);
       setInterval(hooks, 60000);
+      const plans = async () => { try { await this._cover.tick(); } catch (e) { console.log('Plan check failed', e); } };
+      setTimeout(plans, 30000);
+      setInterval(plans, 3600e3);
     }
   }
 

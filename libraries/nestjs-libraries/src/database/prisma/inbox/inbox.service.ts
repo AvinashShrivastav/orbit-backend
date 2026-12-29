@@ -1,11 +1,18 @@
-import { Injectable } from '@nestjs/common';
+import { forwardRef, Inject, Injectable } from '@nestjs/common';
 import { BskyAgent } from '@atproto/api';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
+import { RefreshIntegrationService } from '@gitroom/nestjs-libraries/integrations/refresh.integration.service';
+import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
+import { xClient } from '@gitroom/nestjs-libraries/integrations/social/x.provider';
 import { WhatsappService } from '@gitroom/nestjs-libraries/database/prisma/whatsapp/whatsapp.service';
 
-// Platforms whose own APIs let us read replies and reactions for free.
-export const INBOX_PLATFORMS = ['bluesky', 'mastodon', 'mastodon-custom', 'mastodon-token', 'youtube'];
+// Platforms whose own APIs let us read replies and reactions. All free except X, which charges for every mention it returns.
+export const INBOX_PLATFORMS = ['bluesky', 'mastodon', 'mastodon-custom', 'mastodon-token', 'youtube', 'x'];
+// The most X mentions to read for one account in 24 hours, so a post that takes off cannot run up the bill. 0 turns X off.
+const xDailyLimit = () => { const n = Number(process.env.X_INBOX_DAILY_LIMIT ?? 300); return Number.isFinite(n) && n >= 0 ? n : 300; };
+// X errors carry the useful part in data.detail
+const xError = (e: any) => (e?.code === 401 ? 'X no longer accepts this sign-in. Reconnect the account.' : e?.code === 402 ? 'The X app has run out of credit.' : e?.code === 429 ? 'X asked us to slow down. It will be read again later.' : `X said: ${String(e?.data?.detail || e?.message || e).slice(0, 150)}`);
 
 const strip = (h: string) => (h || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>\s*<p>/gi, '\n\n').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
 type Item = { kind: string; externalId: string; author?: string; handle?: string; avatar?: string; text?: string; link?: string; postRef?: string; threadRef?: string; meta?: any; happenedAt: Date };
@@ -17,7 +24,11 @@ export class InboxService {
     private _metrics: PrismaRepository<'postMetrics'>,
     private _integrations: PrismaRepository<'integration'>,
     private _posts: PrismaRepository<'post'>,
-    private _whatsapp: WhatsappService
+    private _whatsapp: WhatsappService,
+    @Inject(forwardRef(() => IntegrationService))
+    private _integrationService: IntegrationService,
+    @Inject(forwardRef(() => RefreshIntegrationService))
+    private _refresh: RefreshIntegrationService
   ) {}
 
   // ---- reading what we stored ----
@@ -40,6 +51,15 @@ export class InboxService {
   }
 
   // ---- talking to the platforms ----
+  // The account with a sign-in that works now. YouTube's lasts an hour and X's two, and nothing else renews them between posts.
+  private async ready(stored: any) {
+    const i = await this._integrationService.decryptTokens(stored);
+    if (i.refreshNeeded) throw new Error('Reconnect this account. Its sign-in has ended.');
+    if (!i.refreshToken || !i.tokenExpiration || new Date(i.tokenExpiration).getTime() > Date.now() + 60000) return i;
+    const fresh = await this._refresh.refresh(i, 'The inbox could not renew the sign-in');
+    if (!fresh || !fresh.accessToken) throw new Error('Reconnect this account. Its sign-in could not be renewed.');
+    return { ...i, token: fresh.accessToken, refreshToken: fresh.refreshToken || i.refreshToken };
+  }
   private creds(i: any) {
     let custom: any = {};
     try { if (i.customInstanceDetails) custom = JSON.parse(AuthService.fixedDecryption(i.customInstanceDetails)); } catch {}
@@ -63,7 +83,55 @@ export class InboxService {
     return fetch(`${service}/xrpc/chat.bsky.convo.${method}${qs}`, { ...init, headers: { authorization: `Bearer ${jwt}`, 'atproto-proxy': 'did:web:api.bsky.chat#bsky_chat', 'content-type': 'application/json', ...(init.headers || {}) } });
   }
 
+  // Replies to the account's posts and mentions of it, not private messages (those need a wider permission).
+  // Only what is newer than the last one we stored is asked for: X charges for what it returns, so a quiet account costs nothing.
+  // The account's own posts are not stored, so the newest one seen is also remembered here: otherwise it would be bought again every time.
+  private _xSeen = new Map<string, string>();
+  private async pullX(i: any): Promise<{ items: Item[]; note?: string }> {
+    const limit = xDailyLimit();
+    const mine = { integrationId: i.id, platform: 'x' };
+    const left = limit - (await this._items.model.inboxItems.count({ where: { ...mine, createdAt: { gte: new Date(Date.now() - 864e5) } } }));
+    if (left <= 0) return { items: [], note: limit ? `Today's limit of ${limit} X mentions is reached. Reading starts again within a day.` : undefined };
+    const last = await this._items.model.inboxItems.findFirst({ where: mine, orderBy: { happenedAt: 'desc' }, select: { externalId: true } });
+    const seen = this._xSeen.get(i.id);
+    const since = [last?.externalId, seen].filter(Boolean).sort((a, b) => (BigInt(a!) > BigInt(b!) ? -1 : 1))[0];
+    const out: Item[] = [];
+    let newest: string | undefined;
+    let page: string | undefined;
+    try {
+      const client = xClient(i.token);
+      // the first time, only the latest few; after that at most three pages
+      const max = Math.min(left, since ? 300 : 20);
+      do {
+        const r = await client.v2.get<any>(`users/${encodeURIComponent(i.internalId)}/mentions`, {
+          max_results: Math.max(5, Math.min(100, max - out.length)),
+          ...(since ? { since_id: since } : {}),
+          ...(page ? { pagination_token: page } : {}),
+          'tweet.fields': 'created_at,author_id,in_reply_to_user_id,referenced_tweets',
+          expansions: 'author_id',
+          'user.fields': 'name,username,profile_image_url',
+        });
+        const people = new Map<string, any>((r.includes?.users || []).map((u: any) => [u.id, u]));
+        for (const t of r.data || []) {
+          if (t.author_id === i.internalId) continue;
+          const u = people.get(t.author_id) || {};
+          const parent = (t.referenced_tweets || []).find((x: any) => x.type === 'replied_to')?.id;
+          out.push({ kind: t.in_reply_to_user_id === i.internalId ? 'comment' : 'mention', externalId: t.id, author: u.name || u.username, handle: u.username, avatar: u.profile_image_url, text: strip(t.text), link: `https://x.com/${u.username || 'i'}/status/${t.id}`, postRef: parent, happenedAt: new Date(t.created_at) });
+        }
+        newest = newest || r.meta?.newest_id;
+        page = r.meta?.next_token;
+      } while (page && out.length < max);
+    } catch (e: any) {
+      // keep nothing from a half-read batch: storing the newest ones would make us skip the older ones for good
+      throw new Error(xError(e));
+    }
+    if (newest) this._xSeen.set(i.id, newest);
+    // oldest first: if storing stops half way, the next read carries on from there
+    return { items: out.reverse() };
+  }
+
   private async pull(i: any): Promise<{ items: Item[]; note?: string }> {
+    if (i.providerIdentifier === 'x') return this.pullX(i);
     const out: Item[] = [];
     let note: string | undefined;
     if (i.providerIdentifier === 'bluesky') {
@@ -154,9 +222,10 @@ export class InboxService {
   async sync(org: string) {
     const accounts = await this._integrations.model.integration.findMany({ where: { organizationId: org, deletedAt: null, disabled: false, providerIdentifier: { in: INBOX_PLATFORMS } } });
     const report: any[] = [];
-    for (const i of accounts) {
-      const row: any = { account: i.name, platform: i.providerIdentifier, added: 0 };
+    for (const stored of accounts) {
+      const row: any = { account: stored.name, platform: stored.providerIdentifier, added: 0 };
       try {
+        const i = await this.ready(stored);
         const { items, note } = await this.pull(i);
         if (note) row.note = note;
         for (const it of items) {
@@ -183,8 +252,9 @@ export class InboxService {
     if (!it) throw new Error('Message not found');
     if (!['dm', 'comment', 'mention'].includes(it.kind)) throw new Error('Only messages and comments can be answered');
     if (!text.trim()) throw new Error('Write a reply first');
-    const i = await this._integrations.model.integration.findFirst({ where: { id: it.integrationId, organizationId: org, deletedAt: null } });
-    if (!i) throw new Error('That account is no longer connected');
+    const stored = await this._integrations.model.integration.findFirst({ where: { id: it.integrationId, organizationId: org, deletedAt: null } });
+    if (!stored) throw new Error('That account is no longer connected');
+    const i = await this.ready(stored);
     const meta = it.meta ? JSON.parse(it.meta) : {};
     if (i.providerIdentifier === 'whatsapp') {
       await this._whatsapp.reply(org, i.id, String(it.threadRef || it.handle), text);
@@ -203,6 +273,8 @@ export class InboxService {
     } else if (i.providerIdentifier === 'youtube') {
       const r = await fetch('https://www.googleapis.com/youtube/v3/comments?part=snippet', { method: 'POST', headers: { authorization: `Bearer ${i.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ snippet: { parentId: meta.parentId, textOriginal: text } }) });
       if (!r.ok) throw new Error('YouTube refused the reply: ' + (await r.text()).slice(0, 150));
+    } else if (i.providerIdentifier === 'x') {
+      try { await xClient(i.token).v2.reply(text, it.externalId); } catch (e: any) { throw new Error(xError(e)); }
     } else throw new Error('Replies are not supported for this platform yet');
     await this._items.model.inboxItems.update({ where: { id }, data: { repliedAt: new Date(), readAt: it.readAt || new Date() } });
     return { ok: true };

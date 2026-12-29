@@ -1,5 +1,6 @@
 import { HttpException, Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
+import { DODO_PROVIDER } from '@gitroom/nestjs-libraries/services/payment/payment.providers';
 import {
   PaymentPlatform,
   PaymentProviderAbstract,
@@ -34,9 +35,13 @@ export class PaymentProviderManager {
 
   // First registered provider of a platform is the one new subscriptions use
   getDefaultProvider(platform: PaymentPlatform) {
-    const found = this.getProviders().find(
+    const onPlatform = this.getProviders().filter(
       (p) => p.provider.platform === platform
     );
+    const found =
+      (process.env.DODO_PAYMENTS_API_KEY &&
+        onPlatform.find((p) => p.name === DODO_PROVIDER)) ||
+      onPlatform[0];
 
     if (!found) {
       throw new Error(`No payment provider registered for ${platform}`);

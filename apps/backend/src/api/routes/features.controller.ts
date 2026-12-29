@@ -5,6 +5,7 @@ import { GetUserFromRequest } from '@gitroom/nestjs-libraries/user/user.from.req
 import { AgenciesService } from '@gitroom/nestjs-libraries/database/prisma/agencies/agencies.service';
 import { CreateAgencyDto } from '@gitroom/nestjs-libraries/dtos/agencies/create.agency.dto';
 import { imageAi, textAi } from '@gitroom/nestjs-libraries/openai/ai.config';
+import { billingOn, dodoLive, dodoReady } from '@gitroom/nestjs-libraries/services/payment/billing';
 import { pricing } from '@gitroom/nestjs-libraries/database/prisma/subscriptions/pricing';
 import { readTotals } from '@gitroom/nestjs-libraries/telemetry/totals';
 import { telemetryEnabled } from '@gitroom/nestjs-libraries/telemetry/telemetry';
@@ -22,7 +23,7 @@ const NEEDS: Record<string, string[]> = {
   seedance: ['EVOLINK_API_KEY'],
   slides: ['ELEVENSLABS_API_KEY', TEXT, 'FAL_KEY', 'STORAGE_PROVIDER=cloudflare', 'RUNPOD_API_KEY', 'RUNPOD_ENDPOINT_ID'],
   clipping: ['STORAGE_PROVIDER=cloudflare', 'RUNPOD_API_KEY', 'RUNPOD_INGEST_ENDPOINT_ID', 'RUNPOD_CLIPPER_ENDPOINT_ID', 'DEEPGRAM_API_KEY', TEXT],
-  billing: ['STRIPE_PUBLISHABLE_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_SIGNING_KEY'],
+  billing: ['DODO_PAYMENTS_API_KEY', 'DODO_PAYMENTS_WEBHOOK_KEY', 'DODO_PRODUCTS', 'BILLING=on'],
 };
 const isSet = (need: string) => {
   if (need === TEXT) return !!textAi();
@@ -46,7 +47,8 @@ export class FeaturesController {
         })
       ),
       videos: this._videos.getAllVideos().map(({ identifier, title }) => ({ identifier, title })),
-      plans: Object.values(pricing).filter((p) => p.month_price > 0),
+      plans: Object.values(pricing).filter((p) => p.name),
+      payments: { ready: dodoReady(), test: !dodoLive(), on: billingOn() },
       publicApi: process.env.PUBLIC_API_URL || '',
     };
   }
