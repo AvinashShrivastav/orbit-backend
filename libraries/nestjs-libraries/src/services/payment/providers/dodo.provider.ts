@@ -15,7 +15,7 @@ import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 type Tier = 'STANDARD' | 'PRO' | 'ULTIMATE';
 type Period = 'MONTHLY' | 'YEARLY';
 interface DodoSubscription {
-  subscription_id: string; status: string; product_id: string; next_billing_date: string | null; cancel_at_next_billing_date: boolean;
+  subscription_id: string; status: string; product_id: string; currency: string; next_billing_date: string | null; cancel_at_next_billing_date: boolean;
   customer: { customer_id: string }; metadata: Record<string, string>; created_at: string;
 }
 const RANK: Record<string, number> = { STANDARD: 1, PRO: 2, ULTIMATE: 3 };
@@ -26,7 +26,8 @@ const unix = (d: string | null) => (d ? dayjs(d).unix() : null);
 // Dodo Payments sells the plans and is the seller on the invoice (tax included). It is the source of truth: a webhook
 // only says which subscription to look at again, so late, repeated or mixed-up webhooks can't leave a wrong plan.
 // Settings: DODO_PAYMENTS_MODE test|live, DODO_PAYMENTS_API_KEY, DODO_PAYMENTS_WEBHOOK_KEY,
-// DODO_PRODUCTS "STANDARD_MONTHLY=pdt_..,STANDARD_YEARLY=pdt_..,.." (deploy/scripts/set-dodo-keys.sh fills them in)
+// DODO_PRODUCTS "STANDARD_MONTHLY=pdt_..,STANDARD_MONTHLY_INR=pdt_..,..": each plan is sold as a dollar and as a rupee product, because
+// Dodo renews a subscription in its product's own currency; a rupee price on a dollar product would move with the exchange rate. (deploy/scripts/set-dodo-keys.sh fills them in)
 @PaymentProvider({ provider: DODO_PROVIDER })
 export class DodoProvider extends PaymentProviderAbstract {
   platform: PaymentPlatform = 'web';
@@ -53,6 +54,7 @@ export class DodoProvider extends PaymentProviderAbstract {
     const json = text ? (() => { try { return JSON.parse(text); } catch { return {}; } })() : {};
     if (!res.ok) {
       console.error('Dodo Payments refused', method, path.split('?')[0], res.status, json?.code, String(json?.message || '').slice(0, 200));
+      if (json?.code === 'PENDING_PLAN_CHANGE_EXISTS') throw new HttpException('Your last plan change is still being paid. With UPI this can take up to 2 days. You can change again after that.', 400);
       throw new HttpException(res.status >= 500 || res.status === 401 || res.status === 403 ? 'The payment service did not answer. Try again in a minute.' : json?.message || 'The payment service refused this', 400);
     }
     return json;
@@ -60,8 +62,8 @@ export class DodoProvider extends PaymentProviderAbstract {
   private products() {
     return Object.fromEntries((process.env.DODO_PRODUCTS || '').split(',').map((x) => x.split('=').map((y) => y.trim())).filter((x) => x[0] && x[1])) as Record<string, string>;
   }
-  private productFor(tier: string, period: string) {
-    const id = this.products()[`${tier}_${period}`];
+  private productFor(tier: string, period: string, rupees: boolean) {
+    const id = this.products()[`${tier}_${period}${rupees ? '_INR' : ''}`];
     if (!id) throw new HttpException('This plan is not on sale yet', 400);
     return id;
   }
@@ -70,6 +72,13 @@ export class DodoProvider extends PaymentProviderAbstract {
     const key = Object.entries(this.products()).find(([, id]) => id === sub.product_id)?.[0] || `${sub.metadata?.tier}_${sub.metadata?.period}`;
     const [tier, period] = key.split('_');
     return RANK[tier] && ['MONTHLY', 'YEARLY'].includes(period) ? { tier: tier as Tier, period: period as Period } : null;
+  }
+  private inRupees(sub: DodoSubscription) {
+    return (Object.entries(this.products()).find(([, id]) => id === sub.product_id)?.[0] || '').endsWith('_INR') || sub.currency === 'INR';
+  }
+  // money that is on its way: UPI and Indian cards confirm a later charge only after about 48 hours
+  private async waiting(id: string) {
+    return ((await this.call<{ items: any[] }>(`/payments?subscription_id=${encodeURIComponent(id)}&status=processing&page_size=1`)).items || []).length > 0;
   }
   private get(id: string) {
     return this.call<DodoSubscription>(`/subscriptions/${encodeURIComponent(id)}`);
@@ -149,8 +158,10 @@ export class DodoProvider extends PaymentProviderAbstract {
 
     if (!dodoReady()) throw new HttpException('Payments are not set up yet', 400);
     const [org, user] = await Promise.all([this._organizations.getOrgById(organizationId), this._users.getUserById(userId)]);
+    const rupees = body.currency === 'INR';
     const session = await this.call<{ checkout_url: string }>('/checkouts', 'POST', {
-      product_cart: [{ product_id: this.productFor(body.billing, body.period), quantity: 1 }],
+      product_cart: [{ product_id: this.productFor(body.billing, body.period, rupees), quantity: 1 }],
+      ...(rupees ? { billing_currency: 'INR', billing_address: { country: 'IN' } } : {}),
       customer: org?.paymentId?.startsWith('cus_') ? { customer_id: org.paymentId } : { email: user!.email, name: user!.name || org?.name || user!.email },
       metadata: { organization_id: organizationId, tier: body.billing, period: body.period },
       return_url: `${process.env.FRONTEND_URL}/billing`,
@@ -166,7 +177,7 @@ export class DodoProvider extends PaymentProviderAbstract {
     return {
       up,
       request: {
-        product_id: this.productFor(body.billing, body.period), quantity: 1,
+        product_id: this.productFor(body.billing, body.period, this.inRupees(sub)), quantity: 1,
         proration_billing_mode: up ? 'prorated_immediately' : 'do_not_bill',
         effective_at: up ? 'immediately' : 'next_billing_date',
         ...(up ? { on_payment_failure: 'prevent_change' } : {}),
@@ -177,8 +188,11 @@ export class DodoProvider extends PaymentProviderAbstract {
     const sub = await this.get(id);
     const { up, request } = this.changeBody(sub, body);
     await this.call(`/subscriptions/${encodeURIComponent(id)}/change-plan`, 'POST', { ...request, metadata: { ...sub.metadata, tier: body.billing, period: body.period }, ...(up ? {} : { cancel_scheduled_change_plan: true }) });
-    if (up) await this.apply(await this.get(id));
-    return { changed: up ? 'now' : 'later', on: up ? null : sub.next_billing_date };
+    if (!up) return { changed: 'later', on: sub.next_billing_date };
+    const after = await this.get(id);
+    await this.apply(after);
+    // the plan only moves once the money is there; until then the old one goes on
+    return { changed: after.product_id === request.product_id ? 'now' : 'paying', on: null };
   }
   override async prorate(organizationId: string, body: BillingSubscribeDto) {
     const sub = await this.get((await this.paid(organizationId)).identifier!);
@@ -242,9 +256,9 @@ export class DodoProvider extends PaymentProviderAbstract {
   }
   override async getRenewalDate(organizationId: string) {
     const row = await this.row(organizationId);
-    if (!isPaidWithDodo(row)) return { renewsAt: null, trialing: false, unpaid: false };
+    if (!isPaidWithDodo(row)) return { renewsAt: null, trialing: false, unpaid: false, paying: false };
     const sub = await this.get(row!.identifier!);
-    return { renewsAt: unix(sub.next_billing_date), trialing: false, unpaid: sub.status === 'past_due' };
+    return { renewsAt: unix(sub.next_billing_date), trialing: false, unpaid: sub.status === 'past_due', paying: await this.waiting(sub.subscription_id).catch(() => false) };
   }
   override async getInvoices(organizationId: string): Promise<PaymentInvoice[]> {
     const org = await this._organizations.getOrgById(organizationId);

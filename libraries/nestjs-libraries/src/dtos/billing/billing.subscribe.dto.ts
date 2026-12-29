@@ -1,4 +1,4 @@
-import { IsIn } from 'class-validator';
+import { IsIn, IsOptional } from 'class-validator';
 import { Transform } from 'class-transformer';
 
 export class BillingSubscribeDto {
@@ -7,6 +7,11 @@ export class BillingSubscribeDto {
 
   @IsIn(['STANDARD', 'PRO', 'TEAM', 'ULTIMATE'])
   billing: 'STANDARD' | 'PRO' | 'TEAM' | 'ULTIMATE';
+
+  // which price: the rupee one (India) or the dollar one
+  @IsOptional()
+  @IsIn(['INR', 'USD'])
+  currency?: 'INR' | 'USD';
 
   utm: string;
 

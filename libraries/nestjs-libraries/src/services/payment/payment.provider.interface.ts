@@ -111,7 +111,7 @@ export abstract class PaymentProviderAbstract {
   // Unix seconds of the next charge (the trial end while trialing), null when unknown
   async getRenewalDate(
     organizationId: string
-  ): Promise<{ renewsAt: number | null; trialing: boolean; unpaid: boolean }> {
+  ): Promise<{ renewsAt: number | null; trialing: boolean; unpaid: boolean; paying?: boolean }> {
     return { renewsAt: null, trialing: false, unpaid: false };
   }
 

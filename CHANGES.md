@@ -25,6 +25,7 @@ Modified by the Orbit project in 2026. Main differences:
 - One Canva app shared by everyone, so people sign in with their own Canva account
 - WhatsApp reads account keys that are stored encrypted
 - Payments through Dodo Payments: checkout, plan changes, webhooks and the customer portal. Plan limits have their own switch (`BILLING=on`), so payments can be tried without limiting anyone
+- Each plan is sold in dollars and in rupees, so a rupee subscription renews at the same rupee price, and a plan change waits until its payment is confirmed
 - A free start of three months for a new owner, and plans that cover several workspaces and a number of people
 - Agency directory routes and a feature status route
 - The product name in messages changed to Orbit
