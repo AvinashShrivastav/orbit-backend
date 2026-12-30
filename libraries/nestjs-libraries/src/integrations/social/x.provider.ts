@@ -40,6 +40,8 @@ const OAUTH2_SCOPES = [
   'media',
   'like.read',
   'offline.access',
+  // private messages in the inbox: the X app must have its direct message permission first
+  ...(process.env.X_DMS === 'on' ? ['dm.read', 'dm.write'] : []),
 ] as any[];
 
 // A client for a stored X connection; the inbox uses it too.

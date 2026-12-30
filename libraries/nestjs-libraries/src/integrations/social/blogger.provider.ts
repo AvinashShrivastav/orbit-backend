@@ -15,7 +15,7 @@ export class BloggerProvider extends SocialAbstract implements SocialProvider {
   name = 'Blogger';
   isBetweenSteps = false;
   scopes = ['https://www.googleapis.com/auth/blogger'];
-  editor = 'html' as const;
+  editor = 'markdown' as const;
   dto = MetaweblogSettingsDto;
   override maxConcurrentJob = 3;
   maxLength() { return 200000; }

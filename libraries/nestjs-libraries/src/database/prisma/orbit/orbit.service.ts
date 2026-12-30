@@ -85,7 +85,9 @@ export class OrbitService {
 
   // ---- comment insights ----
   async commentInsights(org: string) {
-    const rows = await this._items.model.inboxItems.findMany({ where: { organizationId: org, kind: { in: ['dm', 'comment', 'mention'] } }, orderBy: { happenedAt: 'desc' }, take: 1000, select: { happenedAt: true, repliedAt: true, readAt: true } });
+    const found = await this._items.model.inboxItems.findMany({ where: { organizationId: org, kind: { in: ['dm', 'comment', 'mention'] } }, orderBy: { happenedAt: 'desc' }, take: 1000, select: { happenedAt: true, repliedAt: true, readAt: true, meta: true } });
+    // comments that Orbit has no way to answer would count as unanswered for ever
+    const rows = found.filter((r) => r.repliedAt || !/"readonly":true/.test(r.meta || ''));
     const unanswered = rows.filter((r) => !r.repliedAt).length;
     const answered = rows.filter((r) => r.repliedAt);
     const gaps = answered.map((r) => (r.repliedAt!.getTime() - r.happenedAt.getTime()) / 60000).filter((m) => m >= 0);

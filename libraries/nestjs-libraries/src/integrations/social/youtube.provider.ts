@@ -1061,14 +1061,35 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
       });
 
       const columns = data?.columnHeaders?.map((p) => p.name)!;
-      const mappedData = data?.rows?.map((p) => {
-        return columns.reduce((acc, curr, index) => {
-          acc[curr!] = p[index];
-          return acc;
-        }, {} as any);
-      });
+      // a new channel gets an answer without any days: nothing was watched
+      const mappedData = data?.rows?.length
+        ? data.rows.map((p) => {
+            return columns.reduce((acc, curr, index) => {
+              acc[curr!] = p[index];
+              return acc;
+            }, {} as any);
+          })
+        : Array.from({ length: date + 1 }, (_, day) => ({
+            day: end.subtract(date - day, 'day').format('YYYY-MM-DD'),
+            views: 0,
+            estimatedMinutesWatched: 0,
+            averageViewDuration: 0,
+            averageViewPercentage: 0,
+            subscribersGained: 0,
+            likes: 0,
+            subscribersLost: 0,
+          }));
 
       const acc = [] as any[];
+      acc.push({
+        label: 'Views',
+        aggregation: 'sum',
+        data: mappedData?.map((p: any) => ({
+          total: p.views,
+          date: p.day,
+        })),
+      });
+
       acc.push({
         label: 'Estimated Minutes Watched',
         aggregation: 'sum',
@@ -1124,8 +1145,10 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
       });
 
       return acc;
-    } catch (err) {
-      return [];
+    } catch (err: any) {
+      // thrown, so a refusal is not shown (and kept for an hour) as "no numbers"
+      console.warn('YouTube analytics returned an error:', { id, error: err?.message });
+      throw err;
     }
   }
 

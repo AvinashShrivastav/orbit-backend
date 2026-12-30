@@ -22,8 +22,13 @@ Modified by the Orbit project in 2026. Main differences:
 - Cards in the chat (MCP Apps) for posts, accounts, queue, inbox, ideas, approvals, brand documents and email
 - Replies and mentions from X in the inbox, with a daily limit, and sign-in with X's OAuth 2.0
 - The inbox renews a sign-in that has ended
+- Comments and messages from Facebook Pages and Instagram, replies from Threads, comments from WordPress.com and GitHub Discussions, and (to read only) from DEV, Blogger and Mixcloud. Private messages from X with `X_DMS=on`
+- Articles keep their paragraphs and lists on every blog, and Blogger and WordPress.com no longer show HTML tags
+- YouTube analytics show views, and zeros for a new channel
 - One Canva app shared by everyone, so people sign in with their own Canva account
 - WhatsApp reads account keys that are stored encrypted
+- Telegram finds uploaded pictures and videos wherever the upload folder is on the server
+- When a network refuses an inbox reply, the reason reaches the page
 - Payments through Dodo Payments: checkout, plan changes, webhooks and the customer portal. Plan limits have their own switch (`BILLING=on`), so payments can be tried without limiting anyone
 - Each plan is sold in dollars and in rupees, so a rupee subscription renews at the same rupee price, and a plan change waits until its payment is confirmed
 - A free start of three months for a new owner, and plans that cover several workspaces and a number of people

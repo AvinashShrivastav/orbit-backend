@@ -1,3 +1,4 @@
+import { join } from 'path';
 import {
   AuthTokenDetails,
   PostDetails,
@@ -191,8 +192,14 @@ export class TelegramProvider extends SocialAbstract implements SocialProvider {
   private processMedia(mediaFiles: PostDetails['media']) {
     return (mediaFiles || []).map((media) => {
       let mediaUrl = media.path;
-      if (mediaStorage === 'local' && mediaUrl.startsWith(frontendURL)) {
-        mediaUrl = mediaUrl.replace(frontendURL, '');
+      // our own uploads are sent from the disk: <site>/uploads/x is the file x
+      // of UPLOAD_DIRECTORY, wherever that folder is on this server
+      const uploads = `${frontendURL}/uploads/`;
+      if (mediaStorage === 'local' && mediaUrl.startsWith(uploads)) {
+        mediaUrl = join(
+          process.env.UPLOAD_DIRECTORY || '/uploads',
+          decodeURIComponent(mediaUrl.slice(uploads.length))
+        );
       }
       // node-telegram-bot-api uploads any existing local path it is given, so
       // everything that isn't a url has to be a file of the upload directory

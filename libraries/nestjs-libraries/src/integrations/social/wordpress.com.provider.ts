@@ -15,7 +15,7 @@ export class WordpressComProvider extends SocialAbstract implements SocialProvid
   name = 'WordPress.com';
   isBetweenSteps = false;
   scopes = [] as string[];
-  editor = 'html' as const;
+  editor = 'markdown' as const;
   dto = MetaweblogSettingsDto;
   override maxConcurrentJob = 3;
   maxLength() { return 200000; }
@@ -37,7 +37,7 @@ export class WordpressComProvider extends SocialAbstract implements SocialProvid
     });
     const t = await json(res);
     if (!t.access_token) return `WordPress.com: ${t.error_description || t.error || 'token exchange failed'}`;
-    if (!t.blog_id) return 'WordPress.com did not return a site. Pick a site on the consent screen';
+    if (!Number(t.blog_id)) return 'WordPress.com did not return a site. Pick a site on the consent screen';
     const site = await json(await safe(`${API}/rest/v1.1/sites/${t.blog_id}?fields=name,URL,icon`, { headers: { Authorization: `Bearer ${t.access_token}` } }));
     const url = String(site?.URL || t.blog_url || '');
     return {

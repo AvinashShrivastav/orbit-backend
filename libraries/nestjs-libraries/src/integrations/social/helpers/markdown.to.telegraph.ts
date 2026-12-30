@@ -2,11 +2,11 @@ export type TgNode =
   | string
   | { tag: string; attrs?: Record<string, string>; children?: TgNode[] };
 
-// Inline: **bold**, *italic*, `code`, [text](url), ![alt](src)
+// Inline: **bold** or __bold__, *italic*, `code`, [text](url), ![alt](src)
 function inline(text: string): TgNode[] {
   const out: TgNode[] = [];
   const re =
-    /(!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`)/g;
+    /(!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`|__([^_]+)__)/g;
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
@@ -16,6 +16,7 @@ function inline(text: string): TgNode[] {
     else if (m[6]) out.push({ tag: 'strong', children: [m[6]] });
     else if (m[7]) out.push({ tag: 'em', children: [m[7]] });
     else if (m[8]) out.push({ tag: 'code', children: [m[8]] });
+    else if (m[9]) out.push({ tag: 'strong', children: [m[9]] });
     last = m.index + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));

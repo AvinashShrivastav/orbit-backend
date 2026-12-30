@@ -33,6 +33,8 @@ export class ThreadsProvider extends SocialAbstract implements SocialProvider {
     'threads_content_publish',
     'threads_manage_replies',
     'threads_manage_insights',
+    // replies in the inbox: the Threads app must have this permission first
+    ...(process.env.THREADS_READ_REPLIES === 'on' ? ['threads_read_replies'] : []),
     // 'threads_profile_discovery',
   ];
   override maxConcurrentJob = 20; // Threads limits are per profile
