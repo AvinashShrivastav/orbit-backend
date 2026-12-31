@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { forwardRef, Inject, Injectable } from '@nestjs/common';
 import { BskyAgent } from '@atproto/api';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
@@ -5,7 +6,7 @@ import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { RefreshIntegrationService } from '@gitroom/nestjs-libraries/integrations/refresh.integration.service';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
 import { xClient } from '@gitroom/nestjs-libraries/integrations/social/x.provider';
-import { INBOX_NETWORKS, InboxItem as Item, pullNetwork } from '@gitroom/nestjs-libraries/database/prisma/inbox/inbox.networks';
+import { INBOX_NETWORKS, InboxItem as Item, Liked, TooLate, pullNetwork } from '@gitroom/nestjs-libraries/database/prisma/inbox/inbox.networks';
 import { WhatsappService } from '@gitroom/nestjs-libraries/database/prisma/whatsapp/whatsapp.service';
 
 // Platforms whose own APIs let us read replies and reactions. All free except X, which charges for everything it returns.
@@ -16,6 +17,18 @@ const xDailyLimit = () => { const n = Number(process.env.X_INBOX_DAILY_LIMIT ?? 
 const xError = (e: any) => (e?.code === 401 ? 'X no longer accepts this sign-in. Reconnect the account.' : e?.code === 402 ? 'The X app has run out of credit.' : e?.code === 429 ? 'X asked us to slow down. It will be read again later.' : `X said: ${String(e?.data?.detail || e?.message || e).slice(0, 150)}`);
 
 const strip = (h: string) => (h || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>\s*<p>/gi, '\n\n').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+
+// what people wrote, and what the account answered
+const ASKED = ['dm', 'comment', 'mention'], TALK = [...ASKED, 'sent'];
+type TalkPost = { title?: string; text?: string; media?: { path: string; poster?: string }[]; counts?: Record<string, number>; link?: string; at?: Date | string };
+const readMeta = (m?: string | null): any => { try { return (m && JSON.parse(m)) || {}; } catch { return {}; } };
+// The conversation an item belongs to: the other person for a message, the first comment for a comment
+const keyOf = (x: { kind: string; externalId: string; handle?: string | null; threadRef?: string | null; meta?: string | null }) => x.threadRef || (x.kind === 'dm' ? x.handle : readMeta(x.meta).top) || x.externalId;
+// The post a comment belongs to. Everything under one post is shown together, the way the network shows it
+const postKey = (x: { kind: string; postRef?: string | null; meta?: string | null }) => (x.kind === 'dm' ? '' : readMeta(x.meta).rootUri || x.postRef || '');
+const LIKES = ['facebook', 'bluesky'];
+// somebody wrote this and nobody answered it or put it aside
+const waits = (r: { kind: string; repliedAt: Date | null; meta: string | null }) => { const m = readMeta(r.meta); return ASKED.includes(r.kind) && !r.repliedAt && !m.done && !m.readonly; };
 
 @Injectable()
 export class InboxService {
@@ -34,19 +47,161 @@ export class InboxService {
   // ---- reading what we stored ----
   list(org: string, q: { kind?: string; unread?: string; limit?: number }) {
     return this._items.model.inboxItems.findMany({
-      where: { organizationId: org, ...(q.kind && q.kind !== 'all' ? (q.kind === 'messages' ? { kind: { in: ['dm', 'comment', 'mention'] } } : { kind: q.kind }) : {}), ...(q.unread === 'true' ? { readAt: null } : {}) },
+      where: { organizationId: org, ...(q.kind && q.kind !== 'all' ? (q.kind === 'messages' ? { kind: { in: ['dm', 'comment', 'mention'] } } : { kind: q.kind }) : { kind: { notIn: ['sent', 'status'] } }), ...(q.unread === 'true' ? { readAt: null } : {}) },
       orderBy: { happenedAt: 'desc' },
       take: Math.min(q.limit || 100, 300),
     });
   }
-  markRead(org: string, id: string, read = true) {
-    return this._items.model.inboxItems.updateMany({ where: { id, organizationId: org }, data: { readAt: read ? new Date() : null } });
+  // reading one message of a conversation reads all of it
+  async markRead(org: string, id: string, read = true) {
+    if (!read) return this._items.model.inboxItems.updateMany({ where: { id, organizationId: org }, data: { readAt: null } });
+    const it = await this._items.model.inboxItems.findFirst({ where: { id, organizationId: org } });
+    if (!it) return { count: 0 };
+    return this._items.model.inboxItems.updateMany({ where: { organizationId: org, readAt: null, ...(ASKED.includes(it.kind) ? this.sameTalk(it) : { id }) }, data: { readAt: new Date() } });
+  }
+  // nothing to answer here: it stops waiting, and it is not counted as an answer. One comment, or all that wait in the conversation
+  async done(org: string, id: string, on = true, all = false) {
+    const it = await this._items.model.inboxItems.findFirst({ where: { id, organizationId: org, kind: { in: ASKED } } });
+    if (!it) throw new Error('Message not found');
+    const rows = all ? await this._items.model.inboxItems.findMany({ where: { organizationId: org, ...this.sameTalk(it), kind: { in: ASKED }, repliedAt: null } }) : [it];
+    for (const r of rows) {
+      const { done, ...meta } = readMeta(r.meta);
+      if (!!done === on) continue;
+      await this._items.model.inboxItems.update({ where: { id: r.id }, data: { meta: JSON.stringify(on ? { ...meta, done: true } : meta), readAt: r.readAt || new Date() } });
+    }
+    return { ids: rows.map((r) => r.id) };
+  }
+  private sameTalk(it: { id: string; integrationId: string; kind: string; externalId: string; handle: string | null; threadRef: string | null; postRef: string | null; meta: string | null }) {
+    const key = keyOf(it), post = postKey(it);
+    if (post) return { integrationId: it.integrationId, kind: { in: TALK }, OR: [{ postRef: post }, { meta: { contains: `"rootUri":${JSON.stringify(post)}` } }] };
+    return { integrationId: it.integrationId, kind: { in: TALK }, OR: [{ id: it.id }, { threadRef: key }, { externalId: key }, ...(it.kind === 'dm' ? [{ handle: key, threadRef: null as string | null }] : [{ meta: { contains: `"top":${JSON.stringify(key)}` } }])] };
+  }
+  // what a removed channel brought in stays stored, but nobody can answer it, so it is not shown as waiting
+  private async connected(org: string) {
+    return { in: (await this._integrations.model.integration.findMany({ where: { organizationId: org, deletedAt: null }, select: { id: true } })).map((x) => x.id) };
+  }
+  // one row for each person who sent a message, and for each post with comments, the newest first
+  async conversations(org: string) {
+    const rows = await this._items.model.inboxItems.findMany({ where: { organizationId: org, kind: { in: TALK }, integrationId: await this.connected(org) }, orderBy: { happenedAt: 'desc' }, take: 1000 });
+    const map = new Map<string, any>();
+    for (const r of rows) {
+      const post = r.kind === 'sent' && !r.postRef ? '' : postKey(r), k = `${r.integrationId}|${post ? `post ${post}` : keyOf(r)}`;
+      let c = map.get(k);
+      if (!c) map.set(k, (c = { last: { text: r.text, mine: r.kind === 'sent', at: r.happenedAt }, unread: 0, open: 0, people: [], key: k, ref: post }));
+      if (r.kind === 'sent') continue;
+      if (!r.readAt) c.unread++;
+      if (waits(r)) { c.open++; c.ask ||= { author: r.author || r.handle, text: r.text }; }
+      const person = r.handle || r.author; if (person && !c.people.includes(person)) c.people.push(person);
+      // answers go to the newest thing the other side wrote
+      if (!c.id) Object.assign(c, { id: r.id, platform: r.platform, integrationId: r.integrationId, kind: r.kind, author: r.author, handle: r.handle, avatar: r.avatar, text: r.text, link: r.link, heard: r.happenedAt, readonly: !!readMeta(r.meta).readonly });
+    }
+    // a thread in which only the account itself wrote is not a conversation
+    const found = [...map.values()].filter((c) => c.id).slice(0, 150), refs = [...new Set(found.map((c) => c.ref).filter(Boolean))] as string[];
+    const posts = new Map((refs.length ? await this._posts.model.post.findMany({ where: { organizationId: org, releaseId: { in: refs }, deletedAt: null }, select: { releaseId: true, content: true, image: true } }) : []).map((p) => [p.releaseId, p]));
+    return found.map(({ people, open, ref, ...c }) => ({ ...c, answered: !open, open, more: Math.max(0, people.length - 1), post: ref ? this.glance(ref, c.platform, posts.get(ref)) : undefined }));
+  }
+  // the post in the list: its first words and its picture, from what Orbit keeps, without asking the network
+  private glance(ref: string, platform: string, p?: { content: string | null; image: string | null }) {
+    const first = (() => { try { const l = JSON.parse(p?.image || '[]'); return Array.isArray(l) ? l[0] : undefined; } catch { return undefined; } })();
+    const still = first?.thumbnail || (/\.(mp4|mov|webm|m4v)(\?|$)/i.test(first?.path || '') ? undefined : first?.path);
+    return { text: strip(p?.content || '').slice(0, 140) || undefined, picture: typeof still === 'string' ? still : platform === 'youtube' && /^[\w-]{6,20}$/.test(ref) ? `https://i.ytimg.com/vi/${ref}/mqdefault.jpg` : undefined };
+  }
+  async thread(org: string, id: string) {
+    const it = await this._items.model.inboxItems.findFirst({ where: { id, organizationId: org, kind: { in: TALK } } });
+    if (!it) throw new Error('Message not found');
+    const rows = (await this._items.model.inboxItems.findMany({ where: { organizationId: org, ...this.sameTalk(it) }, orderBy: { happenedAt: 'desc' }, take: 300 })).reverse();
+    const ref = postKey(it) || rows.find((r) => r.postRef)?.postRef, talk = it.kind !== 'dm' && !!ref;
+    const live = talk ? await this.liked(org, it.integrationId, it.platform, ref!, rows.map((r) => r.externalId)) : undefined;
+    return {
+      can: { like: talk && LIKES.includes(it.platform), comment: talk && !readMeta(it.meta).readonly && (!!INBOX_NETWORKS[it.platform]?.comment || ['bluesky', 'youtube'].includes(it.platform) || it.platform.startsWith('mastodon')) },
+      liked: live?.post,
+      post: it.kind === 'dm' || !ref ? null : await this.postOf(org, it.integrationId, ref, rows.find((r) => r.link)?.link || undefined),
+      messages: rows.map((r) => { const m = readMeta(r.meta); return { id: r.id, root: keyOf({ ...r, kind: 'comment' }), ...live?.items.get(r.externalId), mine: r.kind === 'sent', waiting: waits(r), to: m.to ? rows.find((x) => x.externalId === m.to)?.id : undefined, author: r.author, handle: r.handle, avatar: r.avatar, text: r.text, at: r.happenedAt, link: r.link, by: r.kind === 'sent' ? m.by : undefined, media: m.mediaId ? { type: String(m.type || ''), mediaId: String(m.mediaId) } : undefined }; }),
+    };
+  }
+  // What is liked right now. A nicety: without an answer within a few seconds the comments show without it
+  private async liked(org: string, account: string, platform: string, ref: string, ids: string[]): Promise<{ post?: Liked; items: Map<string, Liked> } | undefined> {
+    const ask = async () => {
+      if (platform === 'bluesky') {
+        const i = await this.account(org, account), items = new Map<string, Liked>();
+        const uris = [ref, ...ids].filter((x, n, l) => x.startsWith('at://') && l.indexOf(x) === n).slice(0, 25);
+        if (!i || !uris.length) return { items };
+        for (const p of (await (await this.bsky(i)).getPosts({ uris })).data.posts) items.set(p.uri, { liked: !!p.viewer?.like, likes: p.likeCount });
+        return { post: items.get(ref), items };
+      }
+      if (!INBOX_NETWORKS[platform]?.state) return undefined;
+      const i = await this.account(org, account);
+      return i ? INBOX_NETWORKS[platform].state!(i, ref) : undefined;
+    };
+    return Promise.race([ask().catch(() => undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), 6000))]);
+  }
+  // Likes or unlikes a comment, or the post it is under, in the account's name.
+  async like(org: string, id: string, on: boolean, post = false) {
+    const it = await this._items.model.inboxItems.findFirst({ where: { id, organizationId: org, kind: { in: ['comment', 'mention', 'sent'] } } });
+    if (!it || !LIKES.includes(it.platform)) throw new Error('This network does not let other apps like a comment. Open it there.');
+    const target = post ? postKey(it) : it.externalId;
+    const i = await this.account(org, it.integrationId);
+    if (!i || !target || target.startsWith('sent:')) throw new Error('This cannot be liked from Orbit.');
+    if (it.platform === 'bluesky') {
+      const agent = await this.bsky(i), p = (await agent.getPosts({ uris: [target] })).data.posts[0];
+      if (!p) throw new Error('This is no longer on Bluesky.');
+      if (on && !p.viewer?.like) await agent.like(p.uri, p.cid);
+      if (!on && p.viewer?.like) await agent.deleteLike(p.viewer.like);
+    } else {
+      try { await INBOX_NETWORKS[it.platform].like!(i, target, on); }
+      catch (e: any) { throw e?.constructor?.name === 'NotAllowed' ? new Error('Facebook did not allow this like. Connect the Page again in Destinations and allow everything.') : e; }
+    }
+    return { ok: true };
+  }
+  // A new comment under the post itself, next to what people wrote there.
+  async comment(org: string, id: string, typed: string) {
+    const text = typed.trim(); if (!text) throw new Error('Write a comment first');
+    const it = await this._items.model.inboxItems.findFirst({ where: { id, organizationId: org, kind: { in: ['comment', 'mention', 'sent'] } } });
+    const ref = it && postKey(it), i = it && (await this.account(org, it.integrationId)), p = it?.platform || '';
+    if (!it || !ref || !i) throw new Error('This post cannot be commented on from Orbit.');
+    let sent: string | undefined, meta: any = { by: 'orbit' };
+    if (INBOX_NETWORKS[p]?.comment) sent = await INBOX_NETWORKS[p].comment!(i, ref, text);
+    else if (p === 'bluesky') {
+      const agent = await this.bsky(i), post = (await agent.getPosts({ uris: [ref] })).data.posts[0];
+      if (!post) throw new Error('This post is no longer on Bluesky.');
+      const at = { uri: post.uri, cid: post.cid }, made = await agent.post({ text, reply: { root: at, parent: at } } as any);
+      sent = made.uri; meta = { ...meta, uri: made.uri, cid: made.cid, rootUri: post.uri, rootCid: post.cid };
+    } else if (p === 'youtube') {
+      const r = await fetch('https://www.googleapis.com/youtube/v3/commentThreads?part=snippet', { method: 'POST', headers: { authorization: `Bearer ${i.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ snippet: { videoId: ref, topLevelComment: { snippet: { textOriginal: text } } } }) });
+      if (!r.ok) throw new Error('YouTube refused the comment: ' + (await r.text()).slice(0, 150));
+      sent = (await r.json())?.id; meta = { ...meta, parentId: sent };
+    } else if (p.startsWith('mastodon')) {
+      const r = await fetch(`${(i as any).base}/api/v1/statuses`, { method: 'POST', headers: { authorization: `Bearer ${i.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ status: text, in_reply_to_id: ref, visibility: 'public' }) });
+      if (!r.ok) throw new Error('Mastodon refused the comment: ' + (await r.text()).slice(0, 150));
+      sent = (await r.json())?.id;
+    } else throw new Error('This network does not let other apps comment.');
+    const eid = sent ? String(sent) : `sent:${randomUUID()}`;
+    await this.answered({ organizationId: org, integrationId: it.integrationId, platform: p, kind: 'sent', externalId: eid, author: i.name, handle: i.profile, text, postRef: ref, threadRef: eid, meta: JSON.stringify(meta), happenedAt: new Date() });
+    return { ok: true };
+  }
+  // the post people wrote under: from Orbit when it was made here, else from the network
+  private async postOf(org: string, account: string, ref: string, link?: string): Promise<TalkPost | null> {
+    const own = await this._posts.model.post.findFirst({ where: { organizationId: org, integrationId: account, releaseId: ref, deletedAt: null }, select: { id: true, content: true, image: true, settings: true, releaseURL: true, publishDate: true, integration: { select: { providerIdentifier: true } } } });
+    if (own) {
+      const list = (() => { try { const l = JSON.parse(own.image || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } })();
+      const media = list.filter((x: any) => typeof x?.path === 'string').slice(0, 10).map((x: any) => ({ path: x.path as string, poster: typeof x.thumbnail === 'string' ? (x.thumbnail as string) : undefined }));
+      const title = (() => { try { const t = JSON.parse(own.settings || '{}')?.title; return typeof t === 'string' ? t : undefined; } catch { return undefined; } })();
+      const m = await this._metrics.model.postMetrics.findUnique({ where: { postId: own.id } }), talk = ['facebook', 'instagram', 'instagram-standalone', 'youtube'].includes(own.integration?.providerIdentifier || '');
+      const counts = m ? Object.fromEntries(Object.entries(talk ? { likes: m.likes, comments: m.replies, shares: m.reposts, views: m.views } : { likes: m.likes, replies: m.replies, reposts: m.reposts, views: m.views }).filter(([, n]) => n > 0)) : {};
+      return { title, text: strip(own.content), media, counts, link: own.releaseURL || undefined, at: own.publishDate };
+    }
+    try {
+      const i = await this.account(org, account);
+      if (i?.providerIdentifier === 'youtube' && /^[\w-]{6,20}$/.test(ref)) return { media: [{ path: `https://i.ytimg.com/vi/${ref}/mqdefault.jpg` }], link: `https://www.youtube.com/watch?v=${ref}` };
+      const p = i && (await INBOX_NETWORKS[i.providerIdentifier]?.post?.(i, ref));
+      return p ? { text: String(p.text || ''), media: p.picture ? [{ path: p.picture }] : [], link: p.link, at: p.at } : link ? { link } : null;
+    } catch { return link ? { link } : null; }
   }
   metrics(org: string) {
     return this._metrics.model.postMetrics.findMany({ where: { organizationId: org } });
   }
   async counts(org: string) {
-    const unread = await this._items.model.inboxItems.count({ where: { organizationId: org, readAt: null, kind: { in: ['dm', 'comment', 'mention'] } } });
+    const unread = await this._items.model.inboxItems.count({ where: { organizationId: org, readAt: null, kind: { in: ASKED }, integrationId: await this.connected(org) } });
     return { unread };
   }
 
@@ -85,9 +240,14 @@ export class InboxService {
     await agent.login({ identifier: String(c.identifier || '').trim().replace(/^@/, ''), password: c.password });
     return agent;
   }
+  // an app password made without the tick for private messages says so in its session
+  private appPassword(agent: BskyAgent) {
+    try { return JSON.parse(Buffer.from(String((agent as any).session?.accessJwt).split('.')[1], 'base64').toString()).scope === 'com.atproto.appPass' ? 'plain' : 'full'; } catch { return 'full'; }
+  }
   private chat(agent: BskyAgent, method: string, init: RequestInit = {}, qs = '') {
     const jwt = (agent as any).session?.accessJwt;
-    const service = (agent as any).serviceUrl?.origin || 'https://bsky.social';
+    // private messages are answered only by the server the account lives on, which is not the one it signs in at
+    const service = agent.pdsUrl?.origin || agent.serviceUrl?.origin || 'https://bsky.social';
     return fetch(`${service}/xrpc/chat.bsky.convo.${method}${qs}`, { ...init, headers: { authorization: `Bearer ${jwt}`, 'atproto-proxy': 'did:web:api.bsky.chat#bsky_chat', 'content-type': 'application/json', ...(init.headers || {}) } });
   }
 
@@ -182,12 +342,12 @@ export class InboxService {
             const m = await this.chat(agent, 'getMessages', {}, `?convoId=${c.id}&limit=20`);
             if (m.status !== 200) continue;
             for (const msg of (await m.json()).messages || []) {
-              if (!msg.sender?.did || msg.sender.did === agent.session?.did) continue;
+              if (!msg.sender?.did) continue;
               const who = (c.members || []).find((p: any) => p.did === msg.sender.did) || {};
-              out.push({ kind: 'dm', externalId: msg.id, author: who.displayName || who.handle, handle: who.handle, avatar: who.avatar, text: msg.text, threadRef: c.id, happenedAt: new Date(msg.sentAt) });
+              out.push({ kind: 'dm', mine: msg.sender.did === agent.session?.did, externalId: msg.id, author: who.displayName || who.handle, handle: who.handle, avatar: who.avatar, text: msg.text, threadRef: c.id, happenedAt: new Date(msg.sentAt) });
             }
           }
-        } else note = 'Direct messages need "Allow access to direct messages" turned on for the Bluesky app password.';
+        } else note = this.appPassword(agent) !== 'plain' ? `Comments work, private messages could not be read just now (Bluesky said ${r.status}).` : 'Comments work. To read private messages too, make a new app password in Bluesky with "Allow access to your direct messages" ticked, then connect Bluesky again.';
       } catch (e: any) { note = 'Direct messages could not be read: ' + (e?.message || e); }
     } else if (i.providerIdentifier.startsWith('mastodon')) {
       const { base, token } = this.mastoBase(i);
@@ -203,12 +363,19 @@ export class InboxService {
         else if (x.type === 'follow') out.push({ ...base2, kind: 'follow', link: a.url });
       }
     } else if (i.providerIdentifier === 'youtube') {
-      const r = await fetch(`https://www.googleapis.com/youtube/v3/commentThreads?part=snippet&allThreadsRelatedToChannelId=${encodeURIComponent(i.internalId)}&maxResults=50&order=time`, { headers: { authorization: `Bearer ${i.token}` } });
+      const r = await fetch(`https://www.googleapis.com/youtube/v3/commentThreads?part=snippet,replies&allThreadsRelatedToChannelId=${encodeURIComponent(i.internalId)}&maxResults=50&order=time`, { headers: { authorization: `Bearer ${i.token}` } });
       if (!r.ok) throw new Error(`YouTube said ${r.status}. Reconnect the channel if this keeps happening.`);
       for (const t of ((await r.json()).items || []) as any[]) {
+        const top = t.snippet.topLevelComment.id;
+        for (const x of (t.replies?.comments || []) as any[]) {
+          const a = x.snippet || {}, at = new Date(a.publishedAt);
+          // the first read after this was added must not bring in years of old answers
+          if (at.getTime() < Date.now() - 30 * 864e5) continue;
+          out.push({ kind: 'comment', mine: a.authorChannelId?.value === i.internalId, externalId: x.id, author: a.authorDisplayName, avatar: a.authorProfileImageUrl, handle: a.authorChannelUrl, text: strip(a.textDisplay), link: `https://www.youtube.com/watch?v=${t.snippet.videoId}&lc=${x.id}`, postRef: t.snippet.videoId, threadRef: t.id, meta: { parentId: top }, happenedAt: at });
+        }
         const c = t.snippet?.topLevelComment?.snippet || {};
         if (c.authorChannelId?.value === i.internalId) continue;
-        out.push({ kind: 'comment', externalId: t.id, author: c.authorDisplayName, avatar: c.authorProfileImageUrl, handle: c.authorChannelUrl, text: strip(c.textDisplay), link: `https://www.youtube.com/watch?v=${t.snippet.videoId}&lc=${t.snippet.topLevelComment.id}`, postRef: t.snippet.videoId, meta: { parentId: t.snippet.topLevelComment.id }, happenedAt: new Date(c.publishedAt) });
+        out.push({ kind: 'comment', threadRef: t.id, externalId: t.id, author: c.authorDisplayName, avatar: c.authorProfileImageUrl, handle: c.authorChannelUrl, text: strip(c.textDisplay), link: `https://www.youtube.com/watch?v=${t.snippet.videoId}&lc=${t.snippet.topLevelComment.id}`, postRef: t.snippet.videoId, meta: { parentId: t.snippet.topLevelComment.id }, happenedAt: new Date(c.publishedAt) });
       }
     }
     return { items: out, note };
@@ -259,11 +426,28 @@ export class InboxService {
         const { items, note } = await this.pull(i, now);
         if (note) row.note = note;
         const known = new Set((await this._items.model.inboxItems.findMany({ where: { integrationId: i.id, externalId: { in: items.map((x) => x.externalId) } }, select: { externalId: true } })).map((x) => x.externalId));
-        for (const it of items) {
+        // a channel that was removed and connected again brings the same comments: what was read, answered or put aside before stays so
+        const unknown = items.filter((x) => !x.mine && !known.has(x.externalId)).map((x) => x.externalId), before = new Map<string, { readAt: Date | null; repliedAt: Date | null; meta: string | null }>();
+        if (unknown.length) for (const o of await this._items.model.inboxItems.findMany({ where: { organizationId: org, platform: i.providerIdentifier, externalId: { in: unknown }, integrationId: { not: i.id } }, orderBy: { createdAt: 'asc' }, select: { externalId: true, readAt: true, repliedAt: true, meta: true } })) {
+          const was = before.get(o.externalId);
+          before.set(o.externalId, { readAt: o.readAt || was?.readAt || null, repliedAt: o.repliedAt || was?.repliedAt || null, meta: readMeta(o.meta).done ? o.meta : was?.meta || null });
+        }
+        // the account's own answers last: they mark what they answer, which has to be stored by then
+        for (const it of [...items.filter((x) => !x.mine), ...items.filter((x) => x.mine)]) {
           if (known.has(it.externalId)) continue;
           known.add(it.externalId);
-          await this._items.model.inboxItems.create({ data: { organizationId: org, integrationId: i.id, platform: i.providerIdentifier, kind: it.kind, externalId: it.externalId, author: it.author, handle: it.handle, avatar: it.avatar, text: it.text, link: it.link, postRef: it.postRef, threadRef: it.threadRef, meta: it.meta ? JSON.stringify(it.meta) : null, happenedAt: it.happenedAt } });
-          row.added++;
+          // somebody who writes back to an answer of ours is still in the same conversation
+          if (!it.threadRef && it.postRef && ASKED.includes(it.kind)) {
+            const ours = await this._items.model.inboxItems.findFirst({ where: { integrationId: i.id, kind: 'sent', externalId: it.postRef } });
+            if (ours) { it.threadRef = keyOf(ours); it.postRef = ours.postRef || it.postRef; }
+          }
+          const data = { organizationId: org, integrationId: i.id, platform: i.providerIdentifier, kind: it.mine ? 'sent' : it.kind, externalId: it.externalId, author: it.author, handle: it.handle, avatar: it.avatar, text: it.text, link: it.link, postRef: it.postRef, threadRef: it.threadRef, meta: it.meta ? JSON.stringify(it.meta) : null, happenedAt: it.happenedAt };
+          if (it.mine) await this.answered(data);
+          else {
+            const was = before.get(it.externalId);
+            await this._items.model.inboxItems.create({ data: was ? { ...data, readAt: was.readAt, repliedAt: was.repliedAt, meta: was.meta ? JSON.stringify({ ...it.meta, done: true }) : data.meta } : data });
+            if (!was) row.added++;
+          }
         }
         const posts = await this._posts.model.post.findMany({ where: { organizationId: org, integrationId: i.id, state: 'PUBLISHED', deletedAt: null, releaseId: { not: null }, publishDate: { gte: new Date(Date.now() - 30 * 864e5) } }, select: { id: true, releaseId: true } });
         if (posts.length) await this.pullMetrics(org, i, posts);
@@ -271,6 +455,18 @@ export class InboxService {
       report.push(row);
     }
     return report;
+  }
+  // Keeps an answer of the account, whether it was sent from Orbit or in the network's own app, and marks what it answers.
+  // Orbit knows which comment its own answer is for (target); then the others in that thread go on waiting.
+  private async answered(data: any, target?: { id: string; kind: string; handle: string | null; author: string | null }) {
+    // an answer from Orbit can be read back from the network before it is stored here
+    await this._items.model.inboxItems.create({ data: { ...data, readAt: data.happenedAt } }).catch((e: any) => { if (e?.code !== 'P2002') throw e; });
+    const key = keyOf({ ...data, kind: data.threadRef ? 'sent' : data.kind });
+    const person = !target || target.kind === 'dm' ? {} : target.handle ? { handle: target.handle } : target.author ? { author: target.author } : { id: target.id };
+    await this._items.model.inboxItems.updateMany({
+      where: { integrationId: data.integrationId, kind: { in: ASKED }, repliedAt: null, happenedAt: { lte: data.happenedAt }, OR: [{ threadRef: key, ...person }, { externalId: key, ...person }, ...(target ? [{ id: target.id }] : [])] },
+      data: { repliedAt: data.happenedAt, readAt: data.happenedAt },
+    });
   }
   async orgsToSync() {
     const rows = await this._integrations.model.integration.findMany({ where: { deletedAt: null, disabled: false, providerIdentifier: { in: INBOX_PLATFORMS } }, select: { organizationId: true }, distinct: ['organizationId'] });
@@ -286,10 +482,18 @@ export class InboxService {
     const stored = await this._integrations.model.integration.findFirst({ where: { id: it.integrationId, organizationId: org, deletedAt: null } });
     if (!stored) throw new Error('That account is no longer connected');
     const i = await this.ready(stored);
-    const meta = it.meta ? JSON.parse(it.meta) : {};
+    const meta = readMeta(it.meta);
+    let sent: string | undefined;
     if (meta.readonly) throw new Error('This network has no way to answer from Orbit. Open the comment and answer it there.');
     if (INBOX_NETWORKS[i.providerIdentifier]?.reply) {
-      await INBOX_NETWORKS[i.providerIdentifier].reply!(i, it, meta, text.trim());
+      try { sent = await INBOX_NETWORKS[i.providerIdentifier].reply!(i, it, meta, text.trim()); }
+      catch (e: any) {
+        if (!(e instanceof TooLate)) throw e;
+        const net = i.providerIdentifier === 'facebook' ? 'Messenger' : 'Instagram';
+        const fresh = Date.now() - it.happenedAt.getTime() < 864e5;
+        if (fresh) console.log('Inbox: a new message was refused as too old', i.providerIdentifier, e.message);
+        throw new Error(fresh ? `${net} did not accept this answer, although the message is new. Ask them to write once more and answer that one, or answer in the ${net} app.` : `${net} lets a business answer only within 24 hours of the person's last message. Answer this one in the ${net} app.`);
+      }
     } else if (i.providerIdentifier === 'whatsapp') {
       await this._whatsapp.reply(org, i.id, String(it.threadRef || it.handle), text);
     } else if (i.providerIdentifier === 'bluesky') {
@@ -297,23 +501,29 @@ export class InboxService {
       if (it.kind === 'dm') {
         const r = await this.chat(agent, 'sendMessage', { method: 'POST', body: JSON.stringify({ convoId: it.threadRef, message: { text } }) });
         if (!r.ok) throw new Error('Bluesky refused the message: ' + (await r.text()).slice(0, 150));
+        sent = (await r.json().catch(() => ({})))?.id;
       } else {
-        await agent.post({ text, reply: { root: { uri: meta.rootUri, cid: meta.rootCid }, parent: { uri: meta.uri, cid: meta.cid } } } as any);
+        sent = (await agent.post({ text, reply: { root: { uri: meta.rootUri, cid: meta.rootCid }, parent: { uri: meta.uri, cid: meta.cid } } } as any))?.uri;
       }
     } else if (i.providerIdentifier.startsWith('mastodon')) {
       const { base, token } = this.mastoBase(i);
       const r = await fetch(`${base}/api/v1/statuses`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ status: `@${meta.acct || it.handle} ${text}`, in_reply_to_id: meta.statusId, visibility: meta.visibility === 'direct' ? 'direct' : 'public' }) });
       if (!r.ok) throw new Error('Mastodon refused the reply: ' + (await r.text()).slice(0, 150));
+      sent = (await r.json().catch(() => ({})))?.id;
     } else if (i.providerIdentifier === 'youtube') {
       const r = await fetch('https://www.googleapis.com/youtube/v3/comments?part=snippet', { method: 'POST', headers: { authorization: `Bearer ${i.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ snippet: { parentId: meta.parentId, textOriginal: text } }) });
       if (!r.ok) throw new Error('YouTube refused the reply: ' + (await r.text()).slice(0, 150));
+      sent = (await r.json().catch(() => ({})))?.id;
     } else if (i.providerIdentifier === 'x') {
       try {
-        if (it.kind === 'dm') await xClient(i.token).v2.post(`dm_conversations/${encodeURIComponent(String(it.threadRef))}/messages`, { text });
-        else await xClient(i.token).v2.reply(text, it.externalId);
+        if (it.kind === 'dm') sent = (await xClient(i.token).v2.post<any>(`dm_conversations/${encodeURIComponent(String(it.threadRef))}/messages`, { text }))?.data?.dm_event_id;
+        else sent = (await xClient(i.token).v2.reply(text, it.externalId))?.data?.id;
       } catch (e: any) { throw new Error(xError(e)); }
     } else throw new Error('Replies are not supported for this platform yet');
-    await this._items.model.inboxItems.update({ where: { id }, data: { repliedAt: new Date(), readAt: it.readAt || new Date() } });
+    const at = new Date();
+    // WhatsApp keeps its own answers
+    if (i.providerIdentifier !== 'whatsapp') await this.answered({ organizationId: org, integrationId: i.id, platform: i.providerIdentifier, kind: 'sent', externalId: sent ? String(sent) : `sent:${randomUUID()}`, author: i.name, handle: i.profile, text: text.trim(), link: it.kind === 'dm' ? it.link : undefined, postRef: it.postRef, threadRef: keyOf(it), meta: JSON.stringify({ by: 'orbit', ...(it.kind === 'dm' ? {} : { to: it.externalId }), ...(meta.rootUri ? { rootUri: meta.rootUri } : {}) }), happenedAt: at }, it);
+    await this._items.model.inboxItems.update({ where: { id }, data: { repliedAt: at, readAt: it.readAt || at } });
     return { ok: true };
   }
 }

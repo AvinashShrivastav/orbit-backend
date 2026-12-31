@@ -37,5 +37,10 @@ Modified by the Orbit project in 2026. Main differences:
 - Agency directory routes and a feature status route
 - The product name in messages changed to Orbit
 - A list of what is on the connected accounts now, for 25 kinds of accounts such as Facebook, Instagram, YouTube, Bluesky and WordPress, with editing and deleting of Facebook posts
+- The inbox groups what people wrote into conversations: one for each person who sent a message, and one for each post with its comments and answers (`GET /inbox/conversations`, `GET /inbox/:id/thread`)
+- Likes and new comments from the inbox in the account's name, where the network lets an app do it, and setting a conversation aside without answering
+- Who reacted to the newest posts of a Facebook Page, where Facebook names them, and a clear hint when a Bluesky app password does not allow private messages
+- Orbit subscribes connected Pages and Instagram accounts to their private messages, so they can be answered
+- Follower numbers of every connected account side by side, asked from each network in its own way (`GET /followers`)
 - Facebook and Instagram sign-in also asks for `pages_read_user_content`, which reading other people's comments needs
 - Postiz's web app, browser extension, SDK and command-line tool are not included

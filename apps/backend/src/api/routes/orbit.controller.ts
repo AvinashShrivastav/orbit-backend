@@ -57,6 +57,7 @@ export class OrbitController {
 
   // history
   @Get('/history') history(@GetOrgFromRequest() o: Organization, @Query('days') days?: string, @Query('integrationId') integrationId?: string) { return this._o.history(o.id, { days: Number(days), integrationId }); }
+  @Get('/followers') followers(@GetOrgFromRequest() o: Organization, @Query('now') now?: string) { return this._o.followers(o.id, now === 'true'); }
   @Post('/history/snapshot') snapshot(@GetOrgFromRequest() o: Organization) { return this._o.snapshotOrg(o.id); }
 
   // outgoing webhooks

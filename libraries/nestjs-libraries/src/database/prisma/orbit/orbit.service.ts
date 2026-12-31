@@ -3,6 +3,8 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { PrismaRepository } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { getSsrfSafeDispatcher } from '@gitroom/nestjs-libraries/dtos/webhooks/ssrf.safe.dispatcher';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
+import { InboxService } from '@gitroom/nestjs-libraries/database/prisma/inbox/inbox.service';
+import { Followers, TELLS_FOLLOWERS, followersOf } from '@gitroom/nestjs-libraries/database/prisma/orbit/followers.networks';
 
 const live = (organizationId: string) => ({ organizationId, deletedAt: null as Date | null });
 const clean = (v: any, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
@@ -26,7 +28,8 @@ export class OrbitService {
     private _integrations: PrismaRepository<'integration'>,
     private _posts: PrismaRepository<'post'>,
     private _approvals: PrismaRepository<'approvalRequests'>,
-    private _integrationService: IntegrationService
+    private _integrationService: IntegrationService,
+    private _inbox: InboxService
   ) {}
 
   // ---- ideas ----
@@ -86,8 +89,8 @@ export class OrbitService {
   // ---- comment insights ----
   async commentInsights(org: string) {
     const found = await this._items.model.inboxItems.findMany({ where: { organizationId: org, kind: { in: ['dm', 'comment', 'mention'] } }, orderBy: { happenedAt: 'desc' }, take: 1000, select: { happenedAt: true, repliedAt: true, readAt: true, meta: true } });
-    // comments that Orbit has no way to answer would count as unanswered for ever
-    const rows = found.filter((r) => r.repliedAt || !/"readonly":true/.test(r.meta || ''));
+    // comments that Orbit has no way to answer, or that need none, would count as unanswered for ever
+    const rows = found.filter((r) => r.repliedAt || !/"(readonly|done)":true/.test(r.meta || ''));
     const unanswered = rows.filter((r) => !r.repliedAt).length;
     const answered = rows.filter((r) => r.repliedAt);
     const gaps = answered.map((r) => (r.repliedAt!.getTime() - r.happenedAt.getTime()) / 60000).filter((m) => m >= 0);
@@ -116,6 +119,32 @@ export class OrbitService {
     return Object.fromEntries(g.map((x) => [x.postId, x._count._all]));
   }
 
+  // ---- followers ----
+  // Asked from the networks at most every ten minutes for each account, or every half minute when a person asks for it.
+  private _follow = new Map<string, { at: number; got: Followers | null; failed?: boolean }>();
+  private async readFollowers(org: string, a: { id: string; providerIdentifier: string }, now = false) {
+    if (!TELLS_FOLLOWERS.includes(a.providerIdentifier)) return { at: 0, got: null as Followers | null };
+    const had = this._follow.get(a.id);
+    if (had && Date.now() - had.at < (now ? 3e4 : 6e5)) return had;
+    let r: { at: number; got: Followers | null; failed?: boolean };
+    try { const i = await this._inbox.account(org, a.id); r = { at: Date.now(), got: i ? await followersOf(i) : null }; } catch { r = { at: Date.now(), got: had?.got || null, failed: true }; }
+    this._follow.set(a.id, r);
+    return r;
+  }
+  async followers(org: string, now = false) {
+    const accounts = await this._integrations.model.integration.findMany({ where: { organizationId: org, deletedAt: null, disabled: false }, select: { id: true, name: true, providerIdentifier: true }, orderBy: { createdAt: 'asc' } });
+    const read = new Map<string, { got: Followers | null; failed?: boolean }>(), left = [...accounts];
+    await Promise.all(Array.from({ length: 6 }, async () => { for (let a = left.shift(); a; a = left.shift()) read.set(a.id, await this.readFollowers(org, a, now)); }));
+    const today = day();
+    // today's snapshot keeps the newest number; the row itself is made by the daily round
+    for (const a of accounts) { const g = read.get(a.id)?.got; if (g && g.word !== 'member') await this._snaps.model.accountSnapshots.updateMany({ where: { integrationId: a.id, day: today, NOT: { followers: g.count } }, data: { followers: g.count } }); }
+    const past = await this._snaps.model.accountSnapshots.findMany({ where: { organizationId: org, followers: { not: null }, day: { gte: day(new Date(Date.now() - 31 * 864e5)), lt: today } }, orderBy: { day: 'desc' }, select: { integrationId: true, day: true, followers: true } });
+    return accounts.map((a) => {
+      const r = read.get(a.id), mine = past.filter((x) => x.integrationId === a.id), last = mine[0], old = mine[mine.length - 1];
+      return { id: a.id, name: a.name, platform: a.providerIdentifier, tells: TELLS_FOLLOWERS.includes(a.providerIdentifier), failed: !!r?.failed && !r?.got, count: r?.got?.count ?? null, word: r?.got?.word || 'follower', last: last ? { day: last.day, count: last.followers } : null, month: old ? { day: old.day, count: old.followers } : null };
+    });
+  }
+
   // ---- daily snapshots ----
   async snapshotOrg(org: string) {
     const accounts = await this._integrations.model.integration.findMany({ where: { organizationId: org, deletedAt: null, disabled: false } });
@@ -125,6 +154,8 @@ export class OrbitService {
     for (const a of accounts) {
       let followers: number | null = null;
       const metrics: Record<string, number> = {};
+      const told = (await this.readFollowers(org, a)).got;
+      if (told && told.word !== 'member') followers = told.count;
       try {
         const m: any[] = await this._integrationService.checkAnalytics(organization, a.id, '7');
         for (const x of Array.isArray(m) ? m : []) {

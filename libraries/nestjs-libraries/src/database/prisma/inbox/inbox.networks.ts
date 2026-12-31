@@ -1,18 +1,29 @@
 // How the inbox reads and answers each network that has a plain web API. Bluesky, Mastodon, YouTube, X and WhatsApp are in
-// inbox.service.ts. Nothing here stores anything: `pull` returns what people wrote, `reply` sends one answer.
+// inbox.service.ts. Nothing here stores anything: `pull` returns what people wrote (and, marked `mine`, what the account answered),
+// `reply` sends one answer and gives back its id.
 export const GRAPH = 'https://graph.facebook.com/v25.0';
 export const THREADS = 'https://graph.threads.net/v1.0';
 // the first time, and after a pause, nothing older than this is brought in
 const DAYS = 30;
 
-export type InboxItem = { kind: string; externalId: string; author?: string; handle?: string; avatar?: string; text?: string; link?: string; postRef?: string; threadRef?: string; meta?: any; happenedAt: Date };
+export type InboxItem = { kind: string; externalId: string; author?: string; handle?: string; avatar?: string; text?: string; link?: string; postRef?: string; /** the conversation: the other person for a message, the first comment for a comment */ threadRef?: string; meta?: any; happenedAt: Date; /** written by the account itself */ mine?: boolean };
+/** what the account has liked, and how many people did */
+export type Liked = { liked?: boolean; likes?: number };
+export type InboxPost = { text?: string; picture?: string; link?: string; at?: Date | string };
 type Account = { token: string; internalId: string; profile?: string | null; providerIdentifier: string };
 type Stored = { kind: string; externalId: string; handle?: string | null; threadRef?: string | null; postRef?: string | null };
 type Pulled = { items: InboxItem[]; note?: string };
 export type InboxNetwork = {
   pull(i: Account): Promise<Pulled>;
   // left out where the network has no way to answer through its API: those items say so
-  reply?(i: Account, item: Stored, meta: any, text: string): Promise<void>;
+  reply?(i: Account, item: Stored, meta: any, text: string): Promise<string | undefined>;
+  // the post a comment is on, for posts that were not made in Orbit
+  post?(i: Account, ref: string): Promise<InboxPost | undefined>;
+  // a new comment under the post itself
+  comment?(i: Account, ref: string, text: string): Promise<string | undefined>;
+  // liking a post or a comment in the account's name: only networks that let an app do it have this
+  like?(i: Account, id: string, on: boolean): Promise<void>;
+  state?(i: Account, ref: string): Promise<{ post?: Liked; items: Map<string, Liked> }>;
   metrics?(i: Account, ids: string[]): Promise<Map<string, any>>;
 };
 
@@ -32,6 +43,8 @@ export async function call(name: string, url: string, init: RequestInit = {}, go
 
 // ---- Meta ----
 export class NotAllowed extends Error {}
+// Meta says the time for answering a private message is over
+export class TooLate extends Error {}
 export async function meta(name: string, token: string, url: string, init: RequestInit = {}): Promise<any> {
   let r: Response;
   try {
@@ -41,10 +54,24 @@ export async function meta(name: string, token: string, url: string, init: Reque
   const e = j?.error;
   if (!e && r.ok) return j;
   if (e?.code === 190) throw new Error(`${name} no longer accepts this sign-in. Reconnect the account.`);
-  if (e?.error_subcode === 2018278 || e?.error_subcode === 2534022) throw new Error(`${name} lets a business answer only within 24 hours of the person's last message. Answer this one in the ${name} app.`);
+  if (e?.error_subcode === 2018278 || e?.error_subcode === 2534022) throw new TooLate(String(e.message || ''));
   if ([4, 17, 32, 341, 613].includes(e?.code) || (e?.code >= 80000 && e?.code < 80010) || r.status === 429) throw new Error(`${name} asked us to slow down. It will be read again later.`);
   if (e?.code === 10 || e?.code === 3 || (e?.code >= 200 && e?.code < 300)) throw new NotAllowed(String(e.message || ''));
   throw new Error(`${name} said: ${String(e?.error_user_msg || e?.message || r.status).slice(0, 180)}`);
+}
+
+// Meta tells an app about private messages only when the Page is subscribed to them. Reading works without it, answering may not:
+// a message Meta never handed to the app can be refused as too old. Asked once for each account while the server runs.
+const listening = new Set<string>();
+async function listen(name: string, i: Account, token: string) {
+  const id = `${i.providerIdentifier}:${i.internalId}`;
+  if (listening.has(id)) return;
+  const j = await meta(name, token, `${GRAPH}/me/subscribed_apps`);
+  const app = (j.data || []).find((x: any) => String(x.id) === process.env.FACEBOOK_APP_ID);
+  const now: string[] = app?.subscribed_fields || [];
+  // what the comment automations asked for stays
+  if (!now.includes('messages')) await meta(name, token, `${GRAPH}/me/subscribed_apps?subscribed_fields=${[...now, 'messages'].join(',')}`, { method: 'POST' });
+  listening.add(id);
 }
 
 // Comments and private messages are separate permissions: one that is missing must not hide the other.
@@ -58,23 +85,55 @@ async function both(name: string, comments: () => Promise<InboxItem[]>, messages
 
 const seen = (m: any) => (m.message ? m.message : m.sticker ? '[sticker]' : m.attachments?.data?.length ? '[attachment]' : m.story ? '[story]' : m.shares?.data?.length ? '[shared post]' : '[message]');
 
+// Who reacted to the Page's newest posts. Facebook leaves out people it may not name, and gives no time: the time it was first seen is used.
+async function reactions(i: Account): Promise<InboxItem[]> {
+  const j = await meta('Facebook', i.token, `${GRAPH}/${i.internalId}/posts?limit=15&fields=id,permalink_url,reactions.limit(50){id,name,type}`);
+  return (j.data || []).flatMap((p: any) => (p.reactions?.data || []).filter((r: any) => r.id && r.name && r.id !== i.internalId).map((r: any) => ({
+    kind: 'like', externalId: `${p.id}:like:${r.id}`, author: r.name, postRef: p.id, link: p.permalink_url, happenedAt: new Date(),
+  })));
+}
+
 const facebook: InboxNetwork = {
   pull: (i) => both('Facebook',
     async () => {
+      const likes = await reactions(i).catch(() => [] as InboxItem[]);
       const j = await meta('Facebook', i.token, `${GRAPH}/${i.internalId}/feed?limit=25&fields=id,permalink_url,comments.filter(stream).order(reverse_chronological).limit(50){id,message,created_time,permalink_url,from,parent,attachment}`);
-      return (j.data || []).flatMap((p: any) => (p.comments?.data || []).filter((c: any) => c.from?.id !== i.internalId).map((c: any) => ({
-        kind: 'comment', externalId: c.id, author: c.from?.name || 'Someone on Facebook', text: c.message || (c.attachment ? '[picture]' : ''), link: c.permalink_url || p.permalink_url, postRef: p.id, happenedAt: new Date(c.created_time),
-      })));
+      // the Page's own comments and answers are part of what stands under the post
+      return likes.concat((j.data || []).flatMap((p: any) => (p.comments?.data || []).map((c: any) => ({
+        kind: 'comment', mine: c.from?.id === i.internalId, threadRef: c.parent?.id || c.id, externalId: c.id, author: c.from?.name || 'Someone on Facebook', text: c.message || (c.attachment ? '[picture]' : ''), link: c.permalink_url || p.permalink_url, postRef: p.id, happenedAt: new Date(c.created_time),
+      }))));
     },
     async () => {
-      const j = await meta('Facebook', i.token, `${GRAPH}/${i.internalId}/conversations?platform=messenger&limit=20&fields=id,link,messages.limit(10){id,created_time,message,from,attachments,sticker}`);
-      return (j.data || []).flatMap((c: any) => (c.messages?.data || []).filter((m: any) => m.from?.id && m.from.id !== i.internalId).map((m: any) => ({
-        kind: 'dm', externalId: m.id, author: m.from.name || 'Someone on Messenger', text: seen(m), link: c.link ? `https://www.facebook.com${c.link}` : undefined, threadRef: m.from.id, happenedAt: new Date(m.created_time),
+      await listen('Facebook', i, i.token).catch(() => undefined);
+      const j = await meta('Facebook', i.token, `${GRAPH}/${i.internalId}/conversations?platform=messenger&limit=20&fields=id,link,participants,messages.limit(10){id,created_time,message,from,attachments,sticker}`);
+      const other = (c: any) => (c.participants?.data || []).find((x: any) => x.id !== i.internalId)?.id;
+      return (j.data || []).flatMap((c: any) => (c.messages?.data || []).filter((m: any) => m.from?.id && (m.from.id !== i.internalId || other(c))).map((m: any) => ({
+        kind: 'dm', mine: m.from.id === i.internalId, externalId: m.id, author: m.from.name || 'Someone on Messenger', text: seen(m), link: c.link ? `https://www.facebook.com${c.link}` : undefined, threadRef: m.from.id === i.internalId ? other(c) : m.from.id, happenedAt: new Date(m.created_time),
       })));
     }, 'Messenger messages'),
   async reply(i, item, _meta, text) {
-    if (item.kind === 'dm') await meta('Facebook', i.token, `${GRAPH}/me/messages`, json({ recipient: { id: item.threadRef }, messaging_type: 'RESPONSE', message: { text } }));
-    else await meta('Facebook', i.token, `${GRAPH}/${item.externalId}/comments`, json({ message: text }));
+    if (item.kind === 'dm') return (await meta('Facebook', i.token, `${GRAPH}/me/messages`, json({ recipient: { id: item.threadRef }, messaging_type: 'RESPONSE', message: { text } }))).message_id;
+    return (await meta('Facebook', i.token, `${GRAPH}/${item.externalId}/comments`, json({ message: text }))).id;
+  },
+  async comment(i, ref, text) {
+    if (!/^\d+_\d+$/.test(ref)) throw new Error('This post cannot be commented on from Orbit.');
+    return (await meta('Facebook', i.token, `${GRAPH}/${ref}/comments`, json({ message: text }))).id;
+  },
+  async like(i, id, on) {
+    if (!/^\d+(_\d+)*$/.test(id)) throw new Error('This cannot be liked from Orbit.');
+    await meta('Facebook', i.token, `${GRAPH}/${id}/likes`, { method: on ? 'POST' : 'DELETE' });
+  },
+  async state(i, ref) {
+    const items = new Map<string, Liked>();
+    if (!/^\d+_\d+$/.test(ref)) return { items };
+    const j = await meta('Facebook', i.token, `${GRAPH}/${ref}?fields=likes.summary(true).limit(0),comments.filter(stream).order(reverse_chronological).limit(100){id,user_likes,like_count}`);
+    for (const c of j.comments?.data || []) items.set(c.id, { liked: !!c.user_likes, likes: c.like_count });
+    return { post: { liked: !!j.likes?.summary?.has_liked, likes: j.likes?.summary?.total_count }, items };
+  },
+  async post(i, ref) {
+    if (!/^\d+_\d+$/.test(ref)) return undefined;
+    const p = await meta('Facebook', i.token, `${GRAPH}/${ref}?fields=message,full_picture,permalink_url,created_time`);
+    return { text: p.message, picture: p.full_picture, link: p.permalink_url, at: p.created_time };
   },
   async metrics(i, ids) {
     const out = new Map<string, any>();
@@ -95,20 +154,38 @@ const insta = (host: string): InboxNetwork => {
       async () => {
         const fields = 'id,text,timestamp,username,from';
         const j = await meta('Instagram', key(i), `${host}/${i.internalId}/media?limit=25&fields=id,permalink,comments.limit(50){${fields},replies.limit(50){${fields}}}`);
-        const one = (p: any, c: any, top: string) => ({ kind: 'comment', externalId: c.id, author: c.username || c.from?.username || 'Someone on Instagram', handle: c.username || c.from?.username, text: c.text, link: p.permalink, postRef: p.id, meta: { top }, happenedAt: new Date(c.timestamp) });
-        return (j.data || []).flatMap((p: any) => (p.comments?.data || []).flatMap((c: any) => [c, ...(c.replies?.data || [])].filter((x: any) => !mine(i, x.from) && !mine(i, x)).map((x: any) => one(p, x, c.id))));
+        const one = (p: any, c: any, top: string) => ({ kind: 'comment', externalId: c.id, author: c.username || c.from?.username || 'Someone on Instagram', handle: c.username || c.from?.username, text: c.text, link: p.permalink, postRef: p.id, threadRef: top, mine: mine(i, c.from) || mine(i, c), meta: { top }, happenedAt: new Date(c.timestamp) });
+        return (j.data || []).flatMap((p: any) => (p.comments?.data || []).flatMap((c: any) => [c, ...(c.replies?.data || [])].map((x: any) => one(p, x, c.id))));
       },
       async () => {
-        const j = await meta('Instagram', key(i), `${host}/me/conversations?platform=instagram&limit=20&fields=id,messages.limit(10){id,created_time,message,from,attachments,story,shares}`);
-        return (j.data || []).flatMap((c: any) => (c.messages?.data || []).filter((m: any) => m.from?.id && !mine(i, m.from)).map((m: any) => ({
-          kind: 'dm', externalId: m.id, author: m.from.username || m.from.name || 'Someone on Instagram', handle: m.from.username, text: seen(m), threadRef: m.from.id, happenedAt: new Date(m.created_time),
+        if (host === GRAPH) await listen('Instagram', i, key(i)).catch(() => undefined);
+        const j = await meta('Instagram', key(i), `${host}/me/conversations?platform=instagram&limit=20&fields=id,participants,messages.limit(10){id,created_time,message,from,attachments,story,shares}`);
+        const other = (c: any) => (c.participants?.data || []).find((x: any) => !mine(i, x))?.id;
+        return (j.data || []).flatMap((c: any) => (c.messages?.data || []).filter((m: any) => m.from?.id && (!mine(i, m.from) || other(c))).map((m: any) => ({
+          kind: 'dm', mine: mine(i, m.from), externalId: m.id, author: m.from.username || m.from.name || 'Someone on Instagram', handle: m.from.username, text: seen(m), threadRef: mine(i, m.from) ? other(c) : m.from.id, happenedAt: new Date(m.created_time),
         })));
       }, 'Direct messages'),
     async reply(i, item, m, text) {
-      if (item.kind === 'dm') return void (await meta('Instagram', key(i), `${host}/me/messages`, json({ recipient: { id: item.threadRef }, messaging_type: 'RESPONSE', message: { text } })));
+      if (item.kind === 'dm') return (await meta('Instagram', key(i), `${host}/me/messages`, json({ recipient: { id: item.threadRef }, messaging_type: 'RESPONSE', message: { text } }))).message_id;
       // Instagram keeps one level of replies: an answer to a reply goes under the first comment and names the person
       const to = m.top && m.top !== item.externalId && item.handle && !text.includes('@' + item.handle) ? `@${item.handle} ${text}` : text;
-      await meta('Instagram', key(i), `${host}/${m.top || item.externalId}/replies`, json({ message: to }));
+      return (await meta('Instagram', key(i), `${host}/${m.top || item.externalId}/replies`, json({ message: to }))).id;
+    },
+    async comment(i, ref, text) {
+      if (!/^\d+$/.test(ref)) throw new Error('This post cannot be commented on from Orbit.');
+      return (await meta('Instagram', key(i), `${host}/${ref}/comments`, json({ message: text }))).id;
+    },
+    async state(i, ref) {
+      const items = new Map<string, Liked>();
+      if (!/^\d+$/.test(ref)) return { items };
+      const j = await meta('Instagram', key(i), `${host}/${ref}?fields=like_count,comments.limit(50){id,like_count,replies.limit(50){id,like_count}}`);
+      for (const c of j.comments?.data || []) for (const x of [c, ...(c.replies?.data || [])]) items.set(x.id, { likes: x.like_count });
+      return { post: { likes: j.like_count }, items };
+    },
+    async post(i, ref) {
+      if (!/^\d+$/.test(ref)) return undefined;
+      const p = await meta('Instagram', key(i), `${host}/${ref}?fields=caption,media_type,media_url,thumbnail_url,permalink,timestamp`);
+      return { text: p.caption, picture: p.thumbnail_url || (p.media_type === 'VIDEO' ? undefined : p.media_url), link: p.permalink, at: p.timestamp };
     },
     async metrics(i, ids) {
       const out = new Map<string, any>();
@@ -121,6 +198,19 @@ const insta = (host: string): InboxNetwork => {
   };
 };
 
+// Threads makes an answer in two steps, and the first can take a moment
+async function say(i: Account, to: string, text: string): Promise<string | undefined> {
+  if (text.length > 500) throw new Error('Threads takes at most 500 characters');
+  const { id } = await meta('Threads', i.token, `${THREADS}/me/threads`, json({ media_type: 'TEXT', text, reply_to_id: to }));
+  for (let n = 0; n < 8; n++) {
+    const s = await meta('Threads', i.token, `${THREADS}/${id}?fields=status,error_message`);
+    if (s.status === 'FINISHED') break;
+    if (s.status === 'ERROR' || s.status === 'EXPIRED') throw new Error(`Threads said: ${s.error_message || 'the reply was refused'}`);
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  return (await meta('Threads', i.token, `${THREADS}/me/threads_publish`, json({ creation_id: id }))).id;
+}
+
 const threads: InboxNetwork = {
   async pull(i) {
     const posts = (await meta('Threads', i.token, `${THREADS}/me/threads?limit=25&fields=id,permalink,has_replies,timestamp`)).data || [];
@@ -128,25 +218,24 @@ const threads: InboxNetwork = {
     try {
       // the newest ten posts that have replies
       for (const p of posts.filter((x: any) => x.has_replies).slice(0, 10)) {
-        const j = await meta('Threads', i.token, `${THREADS}/${p.id}/conversation?limit=50&reverse=true&fields=id,text,username,permalink,timestamp,media_type,is_reply_owned_by_me`);
+        const j = await meta('Threads', i.token, `${THREADS}/${p.id}/conversation?limit=50&reverse=true&fields=id,text,username,permalink,timestamp,media_type,is_reply_owned_by_me,replied_to`);
+        const up = new Map<string, string>((j.data || []).map((r: any) => [r.id, r.replied_to?.id]));
+        // from an answer up to the first reply under the post
+        const first = (id: string) => { for (let n = 0, to = up.get(id); n < 50 && to && to !== p.id && up.has(to); n++) { id = to; to = up.get(id); } return id; };
         for (const r of j.data || []) {
-          if (r.is_reply_owned_by_me || (i.profile && r.username === i.profile)) continue;
-          items.push({ kind: 'comment', externalId: r.id, author: r.username || 'Someone on Threads', handle: r.username, text: r.text || '[picture]', link: r.permalink || p.permalink, postRef: p.id, happenedAt: new Date(r.timestamp) });
+          const mine = !!r.is_reply_owned_by_me || (!!i.profile && r.username === i.profile);
+          items.push({ kind: 'comment', mine, threadRef: first(r.id), externalId: r.id, author: r.username || 'Someone on Threads', handle: r.username, text: r.text || '[picture]', link: r.permalink || p.permalink, postRef: p.id, happenedAt: new Date(r.timestamp) });
         }
       }
     } catch (e) { if (e instanceof NotAllowed) return { items, note: 'Threads replies are not allowed yet. Reconnect the account and allow them.' }; throw e; }
     return { items };
   },
-  async reply(i, item, _meta, text) {
-    if (text.length > 500) throw new Error('Threads takes at most 500 characters');
-    const { id } = await meta('Threads', i.token, `${THREADS}/me/threads`, json({ media_type: 'TEXT', text, reply_to_id: item.externalId }));
-    for (let n = 0; n < 8; n++) {
-      const s = await meta('Threads', i.token, `${THREADS}/${id}?fields=status,error_message`);
-      if (s.status === 'FINISHED') break;
-      if (s.status === 'ERROR' || s.status === 'EXPIRED') throw new Error(`Threads said: ${s.error_message || 'the reply was refused'}`);
-      await new Promise((r) => setTimeout(r, 1500));
-    }
-    await meta('Threads', i.token, `${THREADS}/me/threads_publish`, json({ creation_id: id }));
+  reply: (i, item, _meta, text) => say(i, item.externalId, text),
+  comment: (i, ref, text) => say(i, ref, text),
+  async post(i, ref) {
+    if (!/^\d+$/.test(ref)) return undefined;
+    const p = await meta('Threads', i.token, `${THREADS}/${ref}?fields=text,media_type,media_url,thumbnail_url,permalink,timestamp`);
+    return { text: p.text, picture: p.thumbnail_url || (p.media_type === 'VIDEO' ? undefined : p.media_url), link: p.permalink, at: p.timestamp };
   },
   async metrics(i, ids) {
     const out = new Map<string, any>();
@@ -174,7 +263,8 @@ const wordpressCom: InboxNetwork = {
     })) };
   },
   async reply(i, item, _meta, text) {
-    await call('WordPress.com', `${wpSite(i)}/comments/${encodeURIComponent(item.externalId)}/replies/new`, { ...json({ content: text }), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${i.token}` } });
+    const c = await call('WordPress.com', `${wpSite(i)}/comments/${encodeURIComponent(item.externalId)}/replies/new`, { ...json({ content: text }), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${i.token}` } });
+    return c.ID ? String(c.ID) : undefined;
   },
 };
 
@@ -201,7 +291,8 @@ const githubDiscussions: InboxNetwork = {
     return { items };
   },
   async reply(i, _item, m, text) {
-    await github(i, 'mutation($discussion:ID!,$body:String!,$top:ID){addDiscussionComment(input:{discussionId:$discussion,body:$body,replyToId:$top}){comment{id}}}', { discussion: m.discussion, body: text, top: m.top || null });
+    const d = await github(i, 'mutation($discussion:ID!,$body:String!,$top:ID){addDiscussionComment(input:{discussionId:$discussion,body:$body,replyToId:$top}){comment{id}}}', { discussion: m.discussion, body: text, top: m.top || null });
+    return d?.addDiscussionComment?.comment?.id;
   },
 };
 
