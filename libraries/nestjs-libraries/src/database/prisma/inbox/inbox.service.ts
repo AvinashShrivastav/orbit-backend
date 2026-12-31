@@ -60,6 +60,14 @@ export class InboxService {
     if (!fresh || !fresh.accessToken) throw new Error('Reconnect this account. Its sign-in could not be renewed.');
     return { ...i, token: fresh.accessToken, refreshToken: fresh.refreshToken || i.refreshToken };
   }
+  // one account of this workspace, for what is read straight from the network
+  async account(org: string, id: string) {
+    const stored = await this._integrations.model.integration.findFirst({ where: { id, organizationId: org, deletedAt: null, inBetweenSteps: false } });
+    if (!stored) return null;
+    const i = await this.ready(stored);
+    // Mastodon and its relatives also need the address of their server
+    return /^mastodon/.test(i.providerIdentifier) ? { ...i, ...this.mastoBase(i) } : i;
+  }
   private creds(i: any) {
     let custom: any = {};
     try { if (i.customInstanceDetails) custom = JSON.parse(AuthService.fixedDecryption(i.customInstanceDetails)); } catch {}

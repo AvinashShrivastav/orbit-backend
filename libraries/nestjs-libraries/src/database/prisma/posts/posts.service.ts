@@ -18,6 +18,7 @@ import {
   State,
 } from '@prisma/client';
 import { GetPostsDto } from '@gitroom/nestjs-libraries/dtos/posts/get.posts.dto';
+import { AllPostsDto } from '@gitroom/nestjs-libraries/dtos/posts/all.posts.dto';
 import { GetPostsListDto } from '@gitroom/nestjs-libraries/dtos/posts/get.posts.list.dto';
 import { SearchPostsDto } from '@gitroom/nestjs-libraries/dtos/posts/search.posts.dto';
 import { groupBy, shuffle, uniqBy } from 'lodash';
@@ -92,6 +93,15 @@ export class PostsService {
 
   updatePost(id: string, postId: string, releaseURL: string) {
     return this._postRepository.updatePost(id, postId, releaseURL);
+  }
+
+  setPublishedNote(
+    id: string,
+    orgId: string,
+    releaseId: string,
+    note: string
+  ) {
+    return this._postRepository.setPublishedNote(id, orgId, releaseId, note);
   }
 
   updateResolvedRelease(
@@ -589,6 +599,10 @@ export class PostsService {
     return minifyPosts({
       posts: await this._postRepository.getPosts(orgId, query),
     });
+  }
+
+  getAllPosts(orgId: string, query: AllPostsDto) {
+    return this._postRepository.getAllPosts(orgId, query);
   }
 
   async getPostsList(orgId: string, query: GetPostsListDto) {

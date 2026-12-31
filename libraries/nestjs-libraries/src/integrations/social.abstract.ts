@@ -104,10 +104,9 @@ export class Disconnect extends ApplicationFailure {
 }
 
 // The platform already accepted the post (it is live) but a follow-up mutation
-// on it failed (e.g. YouTube rejected the thumbnail after the upload): the post
-// still ends in ERROR, yet its platform id / URL must survive so the user can
-// reach the live post instead of re-publishing it. The post activity records
-// them and rethrows as BadBody, like Disconnect.
+// on it failed (e.g. YouTube rejected the thumbnail after the upload). It is a
+// published post with one thing missing, not a failed one: finalizePost in the
+// post activity keeps the reason as a note on the post and completes it.
 export class PublishedWithError extends ApplicationFailure {
   constructor(
     identifier: string,

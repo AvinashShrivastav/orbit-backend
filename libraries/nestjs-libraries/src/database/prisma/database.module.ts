@@ -49,6 +49,7 @@ import { AgentActionService } from '@gitroom/nestjs-libraries/database/prisma/ag
 import { PersonaRepository } from '@gitroom/nestjs-libraries/database/prisma/personas/persona.repository';
 import { PublishService } from '@gitroom/nestjs-libraries/database/prisma/publish/publish.service';
 import { InboxService } from '@gitroom/nestjs-libraries/database/prisma/inbox/inbox.service';
+import { LivePostsService } from '@gitroom/nestjs-libraries/database/prisma/live-posts/live.posts.service';
 import { ExternalMcpService } from '@gitroom/nestjs-libraries/database/prisma/external-mcp/external-mcp.service';
 import { ProfilePictureService } from '@gitroom/nestjs-libraries/integrations/profile.picture.service';
 import { EmailOutreachService } from '@gitroom/nestjs-libraries/database/prisma/email-outreach/email-outreach.service';
@@ -117,6 +118,7 @@ import { AdminStatsService } from '@gitroom/nestjs-libraries/database/prisma/adm
     PersonaService,
     BrandService,
     InboxService,
+    LivePostsService,
     WhatsappService,
     EmailOutreachService,
     ProfilePictureService,

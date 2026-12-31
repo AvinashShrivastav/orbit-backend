@@ -61,8 +61,13 @@ export class InstagramProvider
     'instagram_manage_comments',
     'instagram_manage_insights',
   ];
-  // automations: page webhooks and private replies to comments
-  optionalScopes = ['pages_manage_metadata', 'instagram_manage_messages'];
+  // inbox: what other people write on the page. automations: page webhooks and
+  // private replies to comments
+  optionalScopes = [
+    'pages_read_user_content',
+    'pages_manage_metadata',
+    'instagram_manage_messages',
+  ];
   override maxConcurrentJob = 400;
   editor = 'normal' as const;
   dto = InstagramDto;

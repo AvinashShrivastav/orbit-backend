@@ -13,7 +13,10 @@ import {
 import { Integration, Post, State } from '@prisma/client';
 import { postText } from '@gitroom/nestjs-libraries/integrations/social/helpers/article.text';
 import { IntegrationManager } from '@gitroom/nestjs-libraries/integrations/integration.manager';
-import { AuthTokenDetails } from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
+import {
+  AuthTokenDetails,
+  PendingCheckResponse,
+} from '@gitroom/nestjs-libraries/integrations/social/social.integrations.interface';
 import { RefreshIntegrationService } from '@gitroom/nestjs-libraries/integrations/refresh.integration.service';
 import { timer } from '@gitroom/helpers/utils/timer';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
@@ -521,11 +524,56 @@ export class PostActivity {
 
     return withHeartbeat(() =>
       this.handleDisconnect(integration, () =>
-        this.refreshAndRepeat(integration, (current) =>
-          getIntegration.finalizePost(current.token, pendingData, current)
+        this.keepPublished(integration, () =>
+          this.refreshAndRepeat(integration, (current) =>
+            getIntegration.finalizePost(current.token, pendingData, current)
+          )
         )
       )
     );
+  }
+
+  // The post is live and only a follow-up step was refused (YouTube takes the
+  // video but not the thumbnail). Calling that "failed" is wrong, hides the
+  // post's numbers and invites posting it twice: complete it, keep the reason
+  // on the post and tell the user what is missing.
+  private async keepPublished(
+    integration: Integration,
+    func: () => Promise<PendingCheckResponse>
+  ): Promise<PendingCheckResponse> {
+    try {
+      return await func();
+    } catch (err) {
+      if (!(err instanceof PublishedWithError)) {
+        throw err;
+      }
+
+      // neither may turn a live post back into a failed one
+      await this._postService
+        .setPublishedNote(
+          err.postDbId,
+          integration.organizationId,
+          err.releaseId,
+          err.message
+        )
+        .catch((e) => console.log('Could not keep the note on a post', e));
+      await this._notificationService
+        .inAppNotification(
+          integration.organizationId,
+          `Posted for ${integration.name}, with one thing missing`,
+          `Your post is live at ${err.releaseURL}. ${err.message}`,
+          true,
+          false,
+          'fail'
+        )
+        .catch((e) => console.log('Could not notify about a note', e));
+
+      return {
+        status: 'completed',
+        postId: err.releaseId,
+        releaseURL: err.releaseURL,
+      };
+    }
   }
 
   @ActivityMethod()

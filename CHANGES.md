@@ -28,10 +28,14 @@ Modified by the Orbit project in 2026. Main differences:
 - One Canva app shared by everyone, so people sign in with their own Canva account
 - WhatsApp reads account keys that are stored encrypted
 - Telegram finds uploaded pictures and videos wherever the upload folder is on the server
+- A post that went out but had a later step refused, such as YouTube's thumbnail, counts as published and keeps the reason as a note
+- One list of every post in a workspace, with its link, state and reason (`GET /posts/all`)
 - When a network refuses an inbox reply, the reason reaches the page
 - Payments through Dodo Payments: checkout, plan changes, webhooks and the customer portal. Plan limits have their own switch (`BILLING=on`), so payments can be tried without limiting anyone
 - Each plan is sold in dollars and in rupees, so a rupee subscription renews at the same rupee price, and a plan change waits until its payment is confirmed
 - A free start of three months for a new owner, and plans that cover several workspaces and a number of people
 - Agency directory routes and a feature status route
 - The product name in messages changed to Orbit
+- A list of what is on the connected accounts now, for 25 kinds of accounts such as Facebook, Instagram, YouTube, Bluesky and WordPress, with editing and deleting of Facebook posts
+- Facebook and Instagram sign-in also asks for `pages_read_user_content`, which reading other people's comments needs
 - Postiz's web app, browser extension, SDK and command-line tool are not included

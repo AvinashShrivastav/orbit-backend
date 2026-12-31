@@ -40,6 +40,7 @@ import { FeaturesController } from '@gitroom/backend/api/routes/features.control
 import { OrbitController } from '@gitroom/backend/api/routes/orbit.controller';
 import { PublishController } from '@gitroom/backend/api/routes/publish.controller';
 import { InboxController } from '@gitroom/backend/api/routes/inbox.controller';
+import { LivePostsController } from '@gitroom/backend/api/routes/live-posts.controller';
 import { FeedsController } from '@gitroom/backend/api/routes/feeds.controller';
 import { ExternalMcpController } from '@gitroom/backend/api/routes/external-mcp.controller';
 import { ExternalMcpOauthController } from '@gitroom/backend/api/routes/external-mcp.oauth.controller';
@@ -90,6 +91,7 @@ const authenticatedController = [
   PersonasController,
   BrandController,
   InboxController,
+  LivePostsController,
   FeedsController,
   WhatsappController,
   EmailController,

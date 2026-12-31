@@ -1,7 +1,7 @@
 // How the inbox reads and answers each network that has a plain web API. Bluesky, Mastodon, YouTube, X and WhatsApp are in
 // inbox.service.ts. Nothing here stores anything: `pull` returns what people wrote, `reply` sends one answer.
-const GRAPH = 'https://graph.facebook.com/v25.0';
-const THREADS = 'https://graph.threads.net/v1.0';
+export const GRAPH = 'https://graph.facebook.com/v25.0';
+export const THREADS = 'https://graph.threads.net/v1.0';
 // the first time, and after a pause, nothing older than this is brought in
 const DAYS = 30;
 
@@ -16,13 +16,13 @@ export type InboxNetwork = {
   metrics?(i: Account, ids: string[]): Promise<Map<string, any>>;
 };
 
-const plain = (h: any) => String(h || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>\s*<p>/gi, '\n\n').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&#8217;/g, "'").replace(/&amp;/g, '&').trim();
+export const plain = (h: any) => String(h || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>\s*<p>/gi, '\n\n').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&#8217;/g, "'").replace(/&amp;/g, '&').trim();
 const recent = (d: Date) => d.getTime() > Date.now() - DAYS * 864e5;
-const json = (body: any): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+export const json = (body: any): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-async function call(name: string, url: string, init: RequestInit = {}): Promise<any> {
+export async function call(name: string, url: string, init: RequestInit = {}, go: typeof fetch = fetch): Promise<any> {
   let r: Response;
-  try { r = await fetch(url, { ...init, signal: AbortSignal.timeout(20000) }); } catch { throw new Error(`${name} did not answer`); }
+  try { r = await go(url, { ...init, signal: AbortSignal.timeout(20000) }); } catch { throw new Error(`${name} did not answer`); }
   const j: any = await r.json().catch(() => ({}));
   if (r.ok && !j?.error) return j;
   if (r.status === 401) throw new Error(`${name} no longer accepts this sign-in. Reconnect the account.`);
@@ -31,8 +31,8 @@ async function call(name: string, url: string, init: RequestInit = {}): Promise<
 }
 
 // ---- Meta ----
-class NotAllowed extends Error {}
-async function meta(name: string, token: string, url: string, init: RequestInit = {}): Promise<any> {
+export class NotAllowed extends Error {}
+export async function meta(name: string, token: string, url: string, init: RequestInit = {}): Promise<any> {
   let r: Response;
   try {
     r = await fetch(url, { ...init, headers: { ...(init.headers || {}), Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) });
@@ -160,7 +160,7 @@ const threads: InboxNetwork = {
 };
 
 // ---- blogs and communities ----
-const wpSite = (i: Account) => {
+export const wpSite = (i: Pick<Account, 'internalId'>) => {
   const site = i.internalId.replace(/^wpcom-/, '');
   if (!Number(site)) throw new Error('This WordPress.com sign-in has no site. Disconnect it, sign in again and choose a site.');
   return `https://public-api.wordpress.com/rest/v1.1/sites/${encodeURIComponent(site)}`;
@@ -178,7 +178,7 @@ const wordpressCom: InboxNetwork = {
   },
 };
 
-const github = async (i: Account, query: string, variables: any) => {
+export const github = async (i: Pick<Account, 'token'>, query: string, variables: any) => {
   const cut = i.token.indexOf('|');
   const [owner, name] = i.token.slice(0, cut).split('/');
   const j = await call('GitHub', 'https://api.github.com/graphql', { method: 'POST', headers: { Authorization: `Bearer ${i.token.slice(cut + 1)}`, 'Content-Type': 'application/json', 'User-Agent': 'orbit-inbox' }, body: JSON.stringify({ query, variables: { owner, name, ...variables } }) });

@@ -9,6 +9,7 @@ import {
   State,
 } from '@prisma/client';
 import { GetPostsDto } from '@gitroom/nestjs-libraries/dtos/posts/get.posts.dto';
+import { AllPostsDto } from '@gitroom/nestjs-libraries/dtos/posts/all.posts.dto';
 import { GetPostsListDto } from '@gitroom/nestjs-libraries/dtos/posts/get.posts.list.dto';
 import { SearchPostsDto } from '@gitroom/nestjs-libraries/dtos/posts/search.posts.dto';
 import striptags from 'striptags';
@@ -323,6 +324,10 @@ export class PostsRepository {
           row.state === 'ERROR'
             ? this.curatedError(row.error, row.integration)
             : null,
+        note:
+          row.state === 'PUBLISHED'
+            ? this.publishedNote(row.error, row.releaseId)
+            : null,
       };
       if (!post.intervalInDays || post.intervalInDays < 1) {
         result.push(post);
@@ -349,6 +354,143 @@ export class PostsRepository {
     }
 
     return result;
+  }
+
+  // Every post of the workspace on one page: what went out, where, and its
+  // link. Unlike the calendar it is not tied to dates, and unlike
+  // getPostsList it keeps failed posts and posts of accounts that were
+  // disconnected since, because those posts are still live.
+  async getAllPosts(orgId: string, query: AllPostsDto) {
+    const page = query.page || 0;
+    const limit = query.limit || 30;
+    const base = {
+      organizationId: orgId,
+      deletedAt: null as Date | null,
+      parentPostId: null as string | null,
+      ...(query.channel ? { integrationId: query.channel } : {}),
+      ...(query.q?.trim()
+        ? {
+            content: {
+              contains: query.q.trim(),
+              mode: 'insensitive' as const,
+            },
+          }
+        : {}),
+    };
+    // a post with a link is live, also when a later step was refused
+    const states = {
+      all: {},
+      posted: {
+        OR: [
+          { state: State.PUBLISHED },
+          { state: State.ERROR, releaseURL: { not: null as string | null } },
+        ],
+      },
+      failed: { state: State.ERROR, releaseURL: null as string | null },
+      scheduled: { state: State.QUEUE },
+      draft: { state: State.DRAFT },
+    };
+    const state = query.state || 'all';
+    const direction =
+      state === 'scheduled' ? ('asc' as const) : ('desc' as const);
+    const count = (key: keyof typeof states) =>
+      this._post.model.post.count({ where: { ...base, ...states[key] } });
+
+    const [rows, posted, failed, scheduled, draft] = await Promise.all([
+      this._post.model.post.findMany({
+        where: { ...base, ...states[state] },
+        // posts sent together have one time and one group, keep them together
+        orderBy: [{ publishDate: direction }, { group: 'asc' }, { id: 'asc' }],
+        skip: page * limit,
+        take: limit,
+        select: {
+          id: true,
+          content: true,
+          image: true,
+          settings: true,
+          publishDate: true,
+          releaseURL: true,
+          releaseId: true,
+          state: true,
+          error: true,
+          group: true,
+          creationMethod: true,
+          integration: {
+            select: {
+              id: true,
+              name: true,
+              providerIdentifier: true,
+              picture: true,
+              profile: true,
+              deletedAt: true,
+            },
+          },
+        },
+      }),
+      count('posted'),
+      count('failed'),
+      count('scheduled'),
+      count('draft'),
+    ]);
+
+    const parse = (value?: string | null) => {
+      try {
+        return JSON.parse(value || 'null');
+      } catch (err) {
+        return null;
+      }
+    };
+    const counts = {
+      all: posted + failed + scheduled + draft,
+      posted,
+      failed,
+      scheduled,
+      draft,
+    };
+
+    return {
+      counts,
+      more: (page + 1) * limit < counts[state],
+      posts: rows.map(
+        ({ image, settings, error, integration, releaseId, ...post }) => {
+          const media = parse(image);
+          const title = parse(settings)?.title;
+          return {
+            ...post,
+            title: typeof title === 'string' ? title : null,
+            media:
+              (Array.isArray(media) &&
+                typeof media[0]?.path === 'string' &&
+                media[0].path) ||
+              null,
+            pictures: (Array.isArray(media) ? media : [])
+              .filter((item) => typeof item?.path === 'string')
+              .slice(0, 10)
+              .map((item) => ({
+                path: item.path,
+                thumbnail:
+                  typeof item.thumbnail === 'string' ? item.thumbnail : null,
+              })),
+            error:
+              post.state === State.ERROR
+                ? this.curatedError(error, integration || undefined)
+                : null,
+            note:
+              post.state === State.PUBLISHED
+                ? this.publishedNote(error, releaseId)
+                : null,
+            integration: integration && {
+              id: integration.id,
+              name: integration.name,
+              providerIdentifier: integration.providerIdentifier,
+              picture: integration.picture,
+              display: integration.profile,
+              disconnected: !!integration.deletedAt,
+            },
+          };
+        }
+      ),
+    };
   }
 
   async getPostsList(orgId: string, query: GetPostsListDto) {
@@ -753,6 +895,43 @@ export class PostsRepository {
         ...(releaseURL ? { releaseURL } : {}),
       },
     });
+  }
+
+  // What did not work on a post that did go out. It shares the `error` column,
+  // so it carries the platform id it belongs to: an older failure, or a note of
+  // an earlier run, is never shown for a later post.
+  setPublishedNote(
+    id: string,
+    orgId: string,
+    releaseId: string,
+    note: string
+  ) {
+    return this._post.model.post.update({
+      where: {
+        id,
+        organizationId: orgId,
+      },
+      data: {
+        error: JSON.stringify({ note, releaseId }),
+      },
+    });
+  }
+
+  private publishedNote(
+    error?: string | null,
+    releaseId?: string | null
+  ): string | null {
+    if (!error || !releaseId) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(error);
+      return parsed?.releaseId === releaseId && typeof parsed.note === 'string'
+        ? parsed.note
+        : null;
+    } catch (err) {
+      return null;
+    }
   }
 
   updateResolvedRelease(

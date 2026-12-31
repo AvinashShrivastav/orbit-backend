@@ -254,7 +254,7 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
       return {
         type: 'bad-body',
         value:
-          'Your video was uploaded to YouTube successfully, but we could not set the thumbnail: custom thumbnails require a phone-verified YouTube channel. Verify your channel at youtube.com/verify, and set this video\'s thumbnail manually in YouTube Studio.',
+          'The thumbnail was not set. YouTube allows your own thumbnail only on a channel with a verified phone number. Verify it at youtube.com/verify, then add the thumbnail in YouTube Studio.',
       };
     }
 
@@ -951,7 +951,9 @@ export class YoutubeProvider extends SocialAbstract implements SocialProvider {
             pendingData.postDbId,
             videoId,
             releaseURL,
-            err.message
+            err.message && err.message !== 'Unknown Error'
+              ? err.message
+              : 'The thumbnail was not set, and YouTube did not say why. Add it in YouTube Studio.'
           );
         }
         throw err;
